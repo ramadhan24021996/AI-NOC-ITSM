@@ -2,6 +2,7 @@ package incident
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -104,6 +105,9 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	r.GET("/api/governance/learning_gate_policy", h.GetLearningGatePolicy)
 	r.POST("/api/governance/learning_gate_policy", h.SaveLearningGatePolicy)
 	r.GET("/api/governance/chaos_status", h.GetChaosStatus)
+	r.POST("/api/governance/chaos/inject", h.InjectChaos)
+	r.POST("/api/governance/chaos/stop", h.StopChaos)
+	r.GET("/api/governance/orr_status", h.GetORRStatus)
 	r.GET("/api/approval_outbox", h.GetApprovalOutbox)
 	r.POST("/api/dlq/replay/:id", h.ReplayDLQ)
 	r.POST("/api/dlq/purge/:id", h.PurgeDLQ)
@@ -2794,6 +2798,9 @@ func (h *Handler) GetNatsSubjects(c *gin.Context) {
 }
 
 func (h *Handler) GetApprovalQueue(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "view_audit", "access_config") {
+		return
+	}
 	type ApprovalRow struct {
 		ID         uint      `json:"id" gorm:"column:id"`
 		IncidentID int       `json:"incident_id" gorm:"column:incident_id"`
@@ -2803,7 +2810,7 @@ func (h *Handler) GetApprovalQueue(c *gin.Context) {
 		Version    int       `json:"version" gorm:"column:version"`
 		CreatedAt  time.Time `json:"created_at" gorm:"column:created_at"`
 	}
-	var rows []ApprovalRow
+	rows := make([]ApprovalRow, 0)
 	var err error
 	if h.db != nil {
 		err = h.db.Raw(`
@@ -2823,6 +2830,14 @@ func (h *Handler) GetApprovalQueue(c *gin.Context) {
 }
 
 func (h *Handler) ApproveMitigation(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+
 	var body struct {
 		ID      uint `json:"id"`
 		Version int  `json:"version"`
@@ -2831,20 +2846,29 @@ func (h *Handler) ApproveMitigation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
+	if body.ID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Approval id is required"})
+		return
+	}
 
-	userVal, _ := c.Get("user")
-	currentUser, _ := userVal.(string)
+	currentUser := strings.TrimSpace(c.GetString("user"))
+	if currentUser == "" {
+		currentUser = strings.TrimSpace(c.GetString("username"))
+	}
 	if currentUser == "" {
 		currentUser = "authenticated_operator"
 	}
-	roleVal, _ := c.Get("role")
-	currentRole, _ := roleVal.(string)
+	currentRole := strings.TrimSpace(c.GetString("role"))
 	if currentRole == "" {
 		currentRole = "operator"
 	}
 
 	var approvedIncidentID int
+	var approvedAction string
 	var insertedApprovalLogID uint
+	var outboxID uint
+	var isConflict bool
+
 	err := h.db.Transaction(func(tx *gorm.DB) error {
 		var aq struct {
 			ID         uint
@@ -2852,33 +2876,40 @@ func (h *Handler) ApproveMitigation(c *gin.Context) {
 			ActionName string
 			Version    int
 		}
-		if err := tx.Raw(`SELECT id, incident_id, action_name, version FROM approval_queue WHERE id = ? FOR UPDATE`, body.ID).Scan(&aq).Error; err != nil {
+		if err := tx.Raw(`SELECT id, incident_id, action_name, version FROM approval_queue WHERE id = ? AND status = 'PENDING' FOR UPDATE`, body.ID).Scan(&aq).Error; err != nil {
 			return err
 		}
 		if aq.ID == 0 {
+			isConflict = true
 			return fmt.Errorf("approval request not found or already processed")
 		}
-		if aq.Version != body.Version && body.Version > 0 {
-			return fmt.Errorf("optimistic locking failure: version mismatch")
+		if body.Version > 0 && aq.Version != body.Version {
+			isConflict = true
+			return fmt.Errorf("optimistic locking failure: version mismatch (expected %d, got %d)", aq.Version, body.Version)
 		}
 		approvedIncidentID = aq.IncidentID
+		approvedAction = aq.ActionName
 
 		var incID *int
 		if aq.IncidentID > 0 {
 			var count int64
 			tx.Raw(`SELECT COUNT(1) FROM incidents WHERE incident_id = ?`, aq.IncidentID).Scan(&count)
+			_ = tx.Exec("UPDATE fleet_incidents SET status = 'IN_PROGRESS' WHERE incident_id = ?", aq.IncidentID).Error
 			if count > 0 {
 				incID = &aq.IncidentID
+				// [Rule #6 Axiom] Transition incident to IN_PROGRESS upon HITL approval (never RESOLVED before execution & verification)
+				if err := tx.Exec("UPDATE incidents SET raw_data = jsonb_set(COALESCE(raw_data, '{}'::jsonb), '{status}', '\"IN_PROGRESS\"'::jsonb) WHERE incident_id = ?", aq.IncidentID).Error; err != nil {
+					return err
+				}
+				if err := tx.Exec(`
+					INSERT INTO incident_states (incident_id, status, flag, last_updated)
+					VALUES (?, 'IN_PROGRESS', COALESCE((SELECT flag FROM incidents WHERE incident_id = ?), 'HITL_APPROVED'), NOW())
+					ON CONFLICT (incident_id) DO UPDATE
+					SET status = 'IN_PROGRESS', last_updated = NOW()
+				`, aq.IncidentID, aq.IncidentID).Error; err != nil {
+					return err
+				}
 			}
-			// [Rule #6 Axiom] Transition incident to IN_PROGRESS upon HITL approval (never RESOLVED before execution & verification)
-			_ = tx.Exec("UPDATE incidents SET raw_data = jsonb_set(COALESCE(raw_data, '{}'::jsonb), '{status}', '\"IN_PROGRESS\"'::jsonb) WHERE incident_id = ?", aq.IncidentID).Error
-			_ = tx.Exec("UPDATE fleet_incidents SET status = 'IN_PROGRESS' WHERE incident_id = ?", aq.IncidentID).Error
-			_ = tx.Exec(`
-				INSERT INTO incident_states (incident_id, status, flag, last_updated)
-				VALUES (?, 'IN_PROGRESS', COALESCE((SELECT flag FROM incidents WHERE incident_id = ?), 'HITL_APPROVED'), NOW())
-				ON CONFLICT (incident_id) DO UPDATE
-				SET status = 'IN_PROGRESS', last_updated = NOW()
-			`, aq.IncidentID, aq.IncidentID).Error
 		}
 
 		if err := tx.Raw(`
@@ -2896,7 +2927,7 @@ func (h *Handler) ApproveMitigation(c *gin.Context) {
 			return err
 		}
 
-		payloadJSON, _ := json.Marshal(map[string]interface{}{
+		payloadJSON, errMarshal := json.Marshal(map[string]interface{}{
 			"approval_id": insertedApprovalLogID,
 			"incident_id": aq.IncidentID,
 			"action_name": aq.ActionName,
@@ -2904,11 +2935,19 @@ func (h *Handler) ApproveMitigation(c *gin.Context) {
 			"operator_id": currentUser,
 			"status":      "APPROVED",
 		})
+		if errMarshal != nil {
+			return errMarshal
+		}
 
-		if err := tx.Exec(`
+		initialOutboxStatus := "PENDING"
+		if h.natsConn != nil {
+			initialOutboxStatus = "PROCESSING"
+		}
+		if err := tx.Raw(`
 			INSERT INTO approval_outbox (event_type, aggregate_id, payload, status, created_at)
-			VALUES ('approval.decision', ?, ?::jsonb, 'PENDING', NOW())
-		`, aq.IncidentID, string(payloadJSON)).Error; err != nil {
+			VALUES ('approval.decision', ?, ?::jsonb, ?, NOW())
+			RETURNING id
+		`, aq.IncidentID, string(payloadJSON), initialOutboxStatus).Scan(&outboxID).Error; err != nil {
 			return err
 		}
 
@@ -2916,19 +2955,66 @@ func (h *Handler) ApproveMitigation(c *gin.Context) {
 	})
 
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+		code := http.StatusInternalServerError
+		if isConflict {
+			code = http.StatusConflict
+		}
+		c.JSON(code, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
 
+	_ = core.WriteAuditLog(h.db, "HITL_APPROVE", currentUser, fmt.Sprintf("approval:%d/inc:%d", insertedApprovalLogID, approvedIncidentID), map[string]interface{}{
+		"approval_id": insertedApprovalLogID,
+		"incident_id": approvedIncidentID,
+		"action_name": approvedAction,
+		"role":        currentRole,
+	})
+
 	if h.natsConn != nil {
-		_ = h.natsConn.Publish("hitl.mitigation.approved", fmt.Appendf(nil, `{"incident_id":%d,"approval_id":%d}`, approvedIncidentID, insertedApprovalLogID))
-		_ = h.natsConn.Publish("approval.decision", fmt.Appendf(nil, `{"incident_id":%d,"approval_id":%d,"decision":"APPROVED","operator_id":"%s"}`, approvedIncidentID, insertedApprovalLogID, currentUser))
+		msg1, _ := json.Marshal(map[string]interface{}{
+			"incident_id": approvedIncidentID,
+			"approval_id": insertedApprovalLogID,
+		})
+		msg2, _ := json.Marshal(map[string]interface{}{
+			"incident_id": approvedIncidentID,
+			"approval_id": insertedApprovalLogID,
+			"decision":    "APPROVED",
+			"operator_id": currentUser,
+		})
+		_ = h.natsConn.Publish("hitl.mitigation.approved", msg1)
+		if pubErr := h.natsConn.Publish("approval.decision", msg2); pubErr == nil && outboxID > 0 {
+			_ = h.db.Exec(`UPDATE approval_outbox SET status = 'SENT', publish_ack = TRUE, sent_at = NOW() WHERE id = ?`, outboxID).Error
+		} else if pubErr != nil && outboxID > 0 {
+			_ = h.db.Exec(`UPDATE approval_outbox SET status = 'PENDING', retry_count = retry_count + 1, last_error = ? WHERE id = ?`, pubErr.Error(), outboxID).Error
+		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"status": "success", "incident_id": approvedIncidentID, "incident_status": "IN_PROGRESS", "message": "Mitigation approved and dispatched for execution"})
+	invalidateGovernanceMetricsCache(c.Request.Context(), h.rdb)
+	websocket.BroadcastWSEvent("approval_queue_updated", map[string]interface{}{
+		"action":      "APPROVED",
+		"approval_id": body.ID,
+		"incident_id": approvedIncidentID,
+		"actor":       currentUser,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":          "success",
+		"approval_id":     insertedApprovalLogID,
+		"incident_id":     approvedIncidentID,
+		"incident_status": "IN_PROGRESS",
+		"message":         "Mitigation approved and dispatched for execution (Verification required per Rule #6)",
+	})
 }
 
 func (h *Handler) RejectMitigation(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+
 	var body struct {
 		ID                uint   `json:"id"`
 		Version           int    `json:"version"`
@@ -2940,20 +3026,29 @@ func (h *Handler) RejectMitigation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
+	if body.ID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Approval id is required"})
+		return
+	}
 
-	userVal, _ := c.Get("user")
-	currentUser, _ := userVal.(string)
+	currentUser := strings.TrimSpace(c.GetString("user"))
+	if currentUser == "" {
+		currentUser = strings.TrimSpace(c.GetString("username"))
+	}
 	if currentUser == "" {
 		currentUser = "authenticated_operator"
 	}
-	roleVal, _ := c.Get("role")
-	currentRole, _ := roleVal.(string)
+	currentRole := strings.TrimSpace(c.GetString("role"))
 	if currentRole == "" {
 		currentRole = "operator"
 	}
 
 	var rejectedIncidentID int
+	var rejectedAction string
 	var insertedRejectLogID uint
+	var outboxID uint
+	var isConflict bool
+
 	err := h.db.Transaction(func(tx *gorm.DB) error {
 		var aq struct {
 			ID         uint
@@ -2961,27 +3056,48 @@ func (h *Handler) RejectMitigation(c *gin.Context) {
 			ActionName string
 			Version    int
 		}
-		if err := tx.Raw(`SELECT id, incident_id, action_name, version FROM approval_queue WHERE id = ? FOR UPDATE`, body.ID).Scan(&aq).Error; err != nil {
+		if err := tx.Raw(`SELECT id, incident_id, action_name, version FROM approval_queue WHERE id = ? AND status = 'PENDING' FOR UPDATE`, body.ID).Scan(&aq).Error; err != nil {
 			return err
 		}
 		if aq.ID == 0 {
+			isConflict = true
 			return fmt.Errorf("approval request not found or already processed")
 		}
-		if aq.Version != body.Version && body.Version > 0 {
-			return fmt.Errorf("optimistic locking failure: version mismatch")
+		if body.Version > 0 && aq.Version != body.Version {
+			isConflict = true
+			return fmt.Errorf("optimistic locking failure: version mismatch (expected %d, got %d)", aq.Version, body.Version)
 		}
 		rejectedIncidentID = aq.IncidentID
+		rejectedAction = aq.ActionName
 
 		var incID *int
 		if aq.IncidentID > 0 {
 			var count int64
 			tx.Raw(`SELECT COUNT(1) FROM incidents WHERE incident_id = ?`, aq.IncidentID).Scan(&count)
+			_ = tx.Exec("UPDATE fleet_incidents SET status = 'ESCALATED' WHERE incident_id = ?", aq.IncidentID).Error
 			if count > 0 {
 				incID = &aq.IncidentID
+				// Escalate to manual intervention upon HITL rejection (never falsely RESOLVED)
+				if err := tx.Exec("UPDATE incidents SET raw_data = jsonb_set(COALESCE(raw_data, '{}'::jsonb), '{status}', '\"ESCALATED\"'::jsonb) WHERE incident_id = ?", aq.IncidentID).Error; err != nil {
+					return err
+				}
+				if err := tx.Exec(`
+					INSERT INTO incident_states (incident_id, status, flag, last_updated)
+					VALUES (?, 'ESCALATED', COALESCE((SELECT flag FROM incidents WHERE incident_id = ?), 'HITL_REJECTED'), NOW())
+					ON CONFLICT (incident_id) DO UPDATE
+					SET status = 'ESCALATED', last_updated = NOW()
+				`, aq.IncidentID, aq.IncidentID).Error; err != nil {
+					return err
+				}
 			}
 		}
 
-		comments := fmt.Sprintf("Rejected: %s. Alternative: %s", body.WhyRejected, body.AlternativeChosen)
+		reasonText := strings.TrimSpace(body.WhyRejected)
+		if reasonText == "" {
+			reasonText = "Operator rejected automated mitigation"
+		}
+		altText := strings.TrimSpace(body.AlternativeChosen)
+		comments := fmt.Sprintf("Rejected: %s. Alternative: %s", reasonText, altText)
 		if err := tx.Raw(`
 			INSERT INTO ai_approval_logs (incident_id, approved_by, approved_role, approval_status, action_name, approved_at)
 			VALUES (?, ?, ?, 'REJECTED', ?, NOW())
@@ -2997,21 +3113,29 @@ func (h *Handler) RejectMitigation(c *gin.Context) {
 			return err
 		}
 
-		payloadJSON, _ := json.Marshal(map[string]interface{}{
+		payloadJSON, errMarshal := json.Marshal(map[string]interface{}{
 			"approval_id":        insertedRejectLogID,
 			"incident_id":        aq.IncidentID,
 			"action_name":        aq.ActionName,
 			"decision":           "REJECTED",
 			"operator_id":        currentUser,
 			"status":             "REJECTED",
-			"why_rejected":       body.WhyRejected,
-			"alternative_chosen": body.AlternativeChosen,
+			"why_rejected":       reasonText,
+			"alternative_chosen": altText,
 		})
+		if errMarshal != nil {
+			return errMarshal
+		}
 
-		if err := tx.Exec(`
+		initialOutboxStatus := "PENDING"
+		if h.natsConn != nil {
+			initialOutboxStatus = "PROCESSING"
+		}
+		if err := tx.Raw(`
 			INSERT INTO approval_outbox (event_type, aggregate_id, payload, status, created_at)
-			VALUES ('approval.decision', ?, ?::jsonb, 'PENDING', NOW())
-		`, aq.IncidentID, string(payloadJSON)).Error; err != nil {
+			VALUES ('approval.decision', ?, ?::jsonb, ?, NOW())
+			RETURNING id
+		`, aq.IncidentID, string(payloadJSON), initialOutboxStatus).Scan(&outboxID).Error; err != nil {
 			return err
 		}
 
@@ -3019,16 +3143,57 @@ func (h *Handler) RejectMitigation(c *gin.Context) {
 	})
 
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+		code := http.StatusInternalServerError
+		if isConflict {
+			code = http.StatusConflict
+		}
+		c.JSON(code, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
 
+	_ = core.WriteAuditLog(h.db, "HITL_REJECT", currentUser, fmt.Sprintf("approval:%d/inc:%d", insertedRejectLogID, rejectedIncidentID), map[string]interface{}{
+		"approval_id":  insertedRejectLogID,
+		"incident_id":  rejectedIncidentID,
+		"action_name":  rejectedAction,
+		"why_rejected": body.WhyRejected,
+		"role":         currentRole,
+	})
+
 	if h.natsConn != nil {
-		_ = h.natsConn.Publish("hitl.mitigation.rejected", fmt.Appendf(nil, `{"incident_id":%d,"approval_id":%d}`, rejectedIncidentID, insertedRejectLogID))
-		_ = h.natsConn.Publish("approval.decision", fmt.Appendf(nil, `{"incident_id":%d,"approval_id":%d,"decision":"REJECTED","operator_id":"%s"}`, rejectedIncidentID, insertedRejectLogID, currentUser))
+		msg1, _ := json.Marshal(map[string]interface{}{
+			"incident_id": rejectedIncidentID,
+			"approval_id": insertedRejectLogID,
+		})
+		msg2, _ := json.Marshal(map[string]interface{}{
+			"incident_id":  rejectedIncidentID,
+			"approval_id":  insertedRejectLogID,
+			"decision":     "REJECTED",
+			"operator_id":  currentUser,
+			"why_rejected": body.WhyRejected,
+		})
+		_ = h.natsConn.Publish("hitl.mitigation.rejected", msg1)
+		if pubErr := h.natsConn.Publish("approval.decision", msg2); pubErr == nil && outboxID > 0 {
+			_ = h.db.Exec(`UPDATE approval_outbox SET status = 'SENT', publish_ack = TRUE, sent_at = NOW() WHERE id = ?`, outboxID).Error
+		} else if pubErr != nil && outboxID > 0 {
+			_ = h.db.Exec(`UPDATE approval_outbox SET status = 'PENDING', retry_count = retry_count + 1, last_error = ? WHERE id = ?`, pubErr.Error(), outboxID).Error
+		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"status": "success", "incident_id": rejectedIncidentID, "message": "Mitigation rejected successfully"})
+	invalidateGovernanceMetricsCache(c.Request.Context(), h.rdb)
+	websocket.BroadcastWSEvent("approval_queue_updated", map[string]interface{}{
+		"action":      "REJECTED",
+		"approval_id": body.ID,
+		"incident_id": rejectedIncidentID,
+		"actor":       currentUser,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":          "success",
+		"approval_id":     insertedRejectLogID,
+		"incident_id":     rejectedIncidentID,
+		"incident_status": "ESCALATED",
+		"message":         "Mitigation rejected and incident escalated for manual review",
+	})
 }
 
 func (h *Handler) GetVerificationQueue(c *gin.Context) {
@@ -3237,6 +3402,9 @@ func (h *Handler) ExportRollbackHistory(c *gin.Context) {
 }
 
 func (h *Handler) GetFailedActions(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "view_audit", "access_config") {
+		return
+	}
 	type DLQRow struct {
 		DlqID         uint      `json:"dlq_id" gorm:"column:dlq_id"`
 		EventID       string    `json:"event_id" gorm:"column:event_id"`
@@ -3305,7 +3473,7 @@ func (h *Handler) GetFailedActions(c *gin.Context) {
 		}
 
 		querySql := fmt.Sprintf(`
-			SELECT dlq_id, COALESCE(event_id, '') as event_id, payload%s as payload, COALESCE(reason, error_message, '') as reason,
+			SELECT dlq_id, COALESCE(event_id, '') as event_id, payload%s as payload, COALESCE(reason, '') as reason,
 			       COALESCE(retry_count, 0) as retry_count, COALESCE(status, 'PENDING') as status, last_attempt,
 			       COALESCE(correlation_id, '') as correlation_id, COALESCE(trace_id, '') as trace_id,
 			       COALESCE(payload_hash, '') as payload_hash, COALESCE(replayed_by, '') as replayed_by,
@@ -3325,9 +3493,13 @@ func (h *Handler) GetFailedActions(c *gin.Context) {
 			       '' as correlation_id, '' as trace_id, '' as payload_hash, '' as replayed_by,
 			       'ERR_AGENT_TIMEOUT' as error_code, '' as stack_trace, false as is_poison, created_at
 			FROM dead_letter_queue
+			ORDER BY id DESC
 			LIMIT %d OFFSET %d
 		`, limit, offset)
 		h.db.Raw(fallbackSql).Scan(&rows)
+	}
+	if rows == nil {
+		rows = make([]DLQRow, 0)
 	}
 
 	if c.Query("page") == "" && c.Query("q") == "" && c.Query("status") == "" {
@@ -3347,6 +3519,9 @@ func (h *Handler) GetFailedActions(c *gin.Context) {
 
 // ExportFailedActions exports DLQ audit logs in CSV/JSON with SHA256 integrity checksum
 func (h *Handler) ExportFailedActions(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
 	format := strings.ToLower(c.DefaultQuery("format", "csv"))
 
 	type DLQRow struct {
@@ -3446,6 +3621,9 @@ func parseAIDecisionFilterParams(c *gin.Context, defaultLimit int, maxLimit int)
 		// no source filter
 	default:
 		clauses = append(clauses, "COALESCE(r.parent_span, '') != 'ai-panel-ui'")
+	}
+	if rcaOnly := strings.TrimSpace(c.Query("rca_only")); rcaOnly == "true" || rcaOnly == "1" {
+		clauses = append(clauses, "COALESCE(r.trace_id, '') != '' AND LENGTH(TRIM(COALESCE(r.first_hypothesis, ''))) >= 16 AND COALESCE(r.incident_id, 0) > 0")
 	}
 
 	normConfExpr := "(CASE WHEN COALESCE(r.confidence_score, 0) <= 1 THEN COALESCE(r.confidence_score, 0) * 100.0 ELSE COALESCE(r.confidence_score, 0) END)"
@@ -4133,6 +4311,9 @@ func (h *Handler) GetLearningGateLogs(c *gin.Context) {
 }
 
 func (h *Handler) GetSecurityPolicies(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
 	type PolicyRow struct {
 		ID            uint      `json:"id" gorm:"column:id"`
 		RuleName      string    `json:"rule_name" gorm:"column:rule_name"`
@@ -4272,6 +4453,9 @@ func (h *Handler) DeleteSecurityPolicy(c *gin.Context) {
 }
 
 func (h *Handler) GetAiConstraints(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
 	type ConstraintRow struct {
 		Key         string `json:"key" gorm:"column:constraint_key"`
 		Value       string `json:"value" gorm:"column:constraint_value"`
@@ -4400,6 +4584,9 @@ func (h *Handler) SaveAiConstraints(c *gin.Context) {
 }
 
 func (h *Handler) GetRecoveryMode(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
 	var configData string
 	var err error
 	var maxRetry, cooldown int
@@ -4424,8 +4611,9 @@ func (h *Handler) GetRecoveryMode(c *gin.Context) {
 
 	var parsed map[string]interface{}
 	if errJson := json.Unmarshal([]byte(configData), &parsed); errJson == nil {
-		mode, _ := parsed["recovery_mode"].(string)
-		if mode == "" {
+		rawMode, _ := parsed["recovery_mode"].(string)
+		mode, ok := normalizeRecoveryMode(rawMode)
+		if !ok {
 			mode = "Advisory"
 		}
 
@@ -4441,6 +4629,14 @@ func (h *Handler) GetRecoveryMode(c *gin.Context) {
 }
 
 func (h *Handler) SaveRecoveryMode(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+
 	var body struct {
 		RecoveryMode      string `json:"recovery_mode"`
 		ConsensusPattern  string `json:"consensus_pattern"`
@@ -4453,8 +4649,53 @@ func (h *Handler) SaveRecoveryMode(c *gin.Context) {
 		return
 	}
 
+	canonicalMode := ""
+	if strings.TrimSpace(body.RecoveryMode) != "" {
+		norm, ok := normalizeRecoveryMode(body.RecoveryMode)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Invalid recovery_mode; allowed values: Advisory, HITL, Autonomous"})
+			return
+		}
+		canonicalMode = norm
+	} else if body.AutoRollback != nil {
+		if *body.AutoRollback {
+			canonicalMode = "Autonomous"
+		} else {
+			canonicalMode = "HITL"
+		}
+	}
+
+	if body.MaxRetryAttempts != nil && (*body.MaxRetryAttempts < 1 || *body.MaxRetryAttempts > 20) {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "max_retry_attempts must be between 1 and 20"})
+		return
+	}
+	if body.CooldownPeriodSec != nil && (*body.CooldownPeriodSec < 10 || *body.CooldownPeriodSec > 86400) {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "cooldown_period_sec must be between 10 and 86400"})
+		return
+	}
+
+	consensusPattern := strings.ToUpper(strings.TrimSpace(body.ConsensusPattern))
+	if consensusPattern != "" {
+		switch consensusPattern {
+		case "WEIGHTED CONFIDENCE", "MAJORITY", "RISK OVERRIDE":
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "Invalid consensus_pattern; allowed: WEIGHTED CONFIDENCE, MAJORITY, RISK OVERRIDE"})
+			return
+		}
+	}
+
+	if canonicalMode == "" && consensusPattern == "" && body.MaxRetryAttempts == nil && body.CooldownPeriodSec == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "At least one recovery mode or policy field is required"})
+		return
+	}
+
+	currentUser := strings.TrimSpace(c.GetString("user"))
+	if currentUser == "" {
+		currentUser = "admin"
+	}
+
+	appliedMode := canonicalMode
 	err := h.db.Transaction(func(tx *gorm.DB) error {
-		// Update config_versions
 		var configData string
 		var versionNum int
 		err := tx.Raw(`SELECT version_number, config_data FROM config_versions WHERE is_active = true ORDER BY version_number DESC LIMIT 1`).Row().Scan(&versionNum, &configData)
@@ -4463,24 +4704,24 @@ func (h *Handler) SaveRecoveryMode(c *gin.Context) {
 		}
 
 		var parsed map[string]interface{}
-		if errJson := json.Unmarshal([]byte(configData), &parsed); errJson != nil {
+		if errJson := json.Unmarshal([]byte(configData), &parsed); errJson != nil || parsed == nil {
 			parsed = make(map[string]interface{})
 		}
 
-		if body.RecoveryMode != "" {
-			parsed["recovery_mode"] = body.RecoveryMode
+		if canonicalMode != "" {
+			parsed["recovery_mode"] = canonicalMode
 		}
-		if body.ConsensusPattern != "" {
-			parsed["consensus_pattern"] = body.ConsensusPattern
-		}
-
-		// Map boolean auto_rollback to string recovery_mode if sent by legacy UI call
-		if body.AutoRollback != nil && body.RecoveryMode == "" {
-			if *body.AutoRollback {
-				parsed["recovery_mode"] = "Autonomous"
-			} else {
-				parsed["recovery_mode"] = "HITL"
+		if rm, ok := parsed["recovery_mode"].(string); ok {
+			if norm, okNorm := normalizeRecoveryMode(rm); okNorm {
+				appliedMode = norm
 			}
+		}
+		if appliedMode == "" {
+			appliedMode = "Advisory"
+			parsed["recovery_mode"] = appliedMode
+		}
+		if consensusPattern != "" {
+			parsed["consensus_pattern"] = consensusPattern
 		}
 
 		newBytes, errMarshal := json.Marshal(parsed)
@@ -4492,13 +4733,16 @@ func (h *Handler) SaveRecoveryMode(c *gin.Context) {
 			if err := tx.Exec(`UPDATE config_versions SET config_data = ? WHERE version_number = ?`, string(newBytes), versionNum).Error; err != nil {
 				return err
 			}
+		} else {
+			var maxVer int
+			_ = tx.Raw(`SELECT COALESCE(MAX(version_number), 0) FROM config_versions`).Row().Scan(&maxVer)
+			newVer := maxVer + 1
+			if err := tx.Exec(`INSERT INTO config_versions (version_number, config_data, is_active, description) VALUES (?, ?, true, 'Initialized by Governance Recovery Mode')`, newVer, string(newBytes)).Error; err != nil {
+				return err
+			}
 		}
 
-		// Also update recovery_mode_policy to ensure AI supervisor picks it up immediately
-		autoRollbackDB := false
-		if rm, ok := parsed["recovery_mode"].(string); ok && rm == "Autonomous" {
-			autoRollbackDB = true
-		}
+		autoRollbackDB := appliedMode == "Autonomous"
 
 		maxRetry := 3
 		if body.MaxRetryAttempts != nil {
@@ -4514,10 +4758,10 @@ func (h *Handler) SaveRecoveryMode(c *gin.Context) {
 			VALUES (1, ?, ?, ?, CURRENT_TIMESTAMP)
 			ON CONFLICT (id) DO UPDATE SET 
 				auto_rollback = EXCLUDED.auto_rollback,
-				max_retry_attempts = COALESCE(EXCLUDED.max_retry_attempts, recovery_mode_policy.max_retry_attempts),
-				cooldown_period_sec = COALESCE(EXCLUDED.cooldown_period_sec, recovery_mode_policy.cooldown_period_sec),
+				max_retry_attempts = CASE WHEN ? THEN EXCLUDED.max_retry_attempts ELSE recovery_mode_policy.max_retry_attempts END,
+				cooldown_period_sec = CASE WHEN ? THEN EXCLUDED.cooldown_period_sec ELSE recovery_mode_policy.cooldown_period_sec END,
 				updated_at = CURRENT_TIMESTAMP
-		`, autoRollbackDB, maxRetry, cooldown).Error
+		`, autoRollbackDB, maxRetry, cooldown, body.MaxRetryAttempts != nil, body.CooldownPeriodSec != nil).Error
 	})
 
 	if err != nil {
@@ -4525,10 +4769,27 @@ func (h *Handler) SaveRecoveryMode(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"status": "SUCCESS", "message": "Recovery mode updated"})
+	_ = core.WriteAuditLog(h.db, "RECOVERY_MODE_UPDATE", currentUser, appliedMode, map[string]interface{}{
+		"recovery_mode":     appliedMode,
+		"consensus_pattern": consensusPattern,
+	})
+	invalidateGovernanceMetricsCache(c.Request.Context(), h.rdb)
+	websocket.BroadcastWSEvent("recovery_mode_updated", map[string]interface{}{
+		"recovery_mode": appliedMode,
+		"actor":         currentUser,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":        "SUCCESS",
+		"recovery_mode": appliedMode,
+		"message":       "Recovery mode updated to " + appliedMode,
+	})
 }
 
 func (h *Handler) GetLearningGatePolicy(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
 	var configData string
 	var versionNum int
 	confVal := 0.75
@@ -4557,6 +4818,13 @@ func (h *Handler) GetLearningGatePolicy(c *gin.Context) {
 }
 
 func (h *Handler) SaveLearningGatePolicy(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
 	var body struct {
 		ConfidenceThreshold float64 `json:"confidence_threshold"`
 		MinConfidence       float64 `json:"min_confidence"`
@@ -4569,19 +4837,27 @@ func (h *Handler) SaveLearningGatePolicy(c *gin.Context) {
 	if val <= 0 {
 		val = body.MinConfidence
 	}
-	if val <= 0 {
-		val = 0.75
+	if val > 1.0 && val <= 100.0 {
+		val = val / 100.0
+	}
+	if val <= 0 || val > 1.0 {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "confidence_threshold must be between 0.01 and 1.0"})
+		return
+	}
+	currentUser := strings.TrimSpace(c.GetString("user"))
+	if currentUser == "" {
+		currentUser = "admin"
 	}
 
 	err := h.db.Transaction(func(tx *gorm.DB) error {
 		var configData string
 		var versionNum int
 		err := tx.Raw(`SELECT version_number, config_data FROM config_versions WHERE is_active = true ORDER BY version_number DESC LIMIT 1`).Row().Scan(&versionNum, &configData)
-		if err != nil {
+		if err != nil && err != gorm.ErrRecordNotFound && err.Error() != "sql: no rows in result set" {
 			return err
 		}
 		var parsed map[string]interface{}
-		if errJson := json.Unmarshal([]byte(configData), &parsed); errJson != nil {
+		if errJson := json.Unmarshal([]byte(configData), &parsed); errJson != nil || parsed == nil {
 			parsed = make(map[string]interface{})
 		}
 		parsed["confidence_threshold"] = val
@@ -4590,17 +4866,26 @@ func (h *Handler) SaveLearningGatePolicy(c *gin.Context) {
 			return errMarshal
 		}
 		_ = tx.Exec(`INSERT INTO ai_audit_trail (event_id, action_executed, llm_response, created_at) VALUES ('LEARNING_GATE_POLICY_UPDATE', 'LEARNING_GATE_POLICY_UPDATE', ?, NOW())`, "Threshold updated to "+fmt.Sprintf("%.2f", val))
-		return tx.Exec(`UPDATE config_versions SET config_data = ? WHERE version_number = ?`, string(newBytes), versionNum).Error
+		if versionNum > 0 {
+			return tx.Exec(`UPDATE config_versions SET config_data = ? WHERE version_number = ?`, string(newBytes), versionNum).Error
+		}
+		var maxVer int
+		_ = tx.Raw(`SELECT COALESCE(MAX(version_number), 0) FROM config_versions`).Row().Scan(&maxVer)
+		return tx.Exec(`INSERT INTO config_versions (version_number, config_data, is_active, description) VALUES (?, ?, true, 'Initialized by Learning Gate Policy')`, maxVer+1, string(newBytes)).Error
 	})
 
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
+	_ = core.WriteAuditLog(h.db, "LEARNING_GATE_POLICY_UPDATE", currentUser, "config_versions", map[string]interface{}{"min_confidence": val})
 	c.JSON(http.StatusOK, gin.H{"status": "success", "message": "Learning gate policy saved", "min_confidence": val})
 }
 
 func (h *Handler) GetApprovalOutbox(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "view_audit", "access_config") {
+		return
+	}
 	type OutboxRow struct {
 		ID          uint      `json:"id" gorm:"column:id"`
 		EventType   string    `json:"event_type" gorm:"column:event_type"`
@@ -4611,11 +4896,11 @@ func (h *Handler) GetApprovalOutbox(c *gin.Context) {
 		LastError   string    `json:"last_error" gorm:"column:last_error"`
 		CreatedAt   time.Time `json:"created_at" gorm:"column:created_at"`
 	}
-	var rows []OutboxRow
+	rows := make([]OutboxRow, 0)
 	var err error
 	if h.db != nil {
 		err = h.db.Raw(`
-			SELECT id, event_type, aggregate_id, status, publish_ack, retry_count, last_error, created_at
+			SELECT id, event_type, aggregate_id, status, publish_ack, retry_count, COALESCE(last_error, '') as last_error, created_at
 			FROM approval_outbox
 			ORDER BY id DESC LIMIT 50
 		`).Scan(&rows).Error
@@ -4630,8 +4915,18 @@ func (h *Handler) GetApprovalOutbox(c *gin.Context) {
 }
 
 func (h *Handler) ReplayDLQ(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
 	id := c.Param("id")
-	actor := c.DefaultQuery("actor", "NOC_Operator")
+	actor := strings.TrimSpace(c.GetString("user"))
+	if actor == "" {
+		actor = c.DefaultQuery("actor", "NOC_Operator")
+	}
 
 	var item struct {
 		DlqID    uint   `gorm:"column:dlq_id"`
@@ -4641,13 +4936,8 @@ func (h *Handler) ReplayDLQ(c *gin.Context) {
 		Status   string `gorm:"column:status"`
 	}
 
-	if h.db != nil {
-		if err := h.db.Raw(`SELECT dlq_id, COALESCE(subject, 'remediation.execute') as subject, payload, COALESCE(is_poison, false) as is_poison, status FROM dlq_hybrid WHERE dlq_id = ?`, id).Scan(&item).Error; err != nil || item.DlqID == 0 {
-			c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "DLQ item not found"})
-			return
-		}
-	} else {
-		c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "DLQ item not found (mock mode)"})
+	if err := h.db.Raw(`SELECT dlq_id, COALESCE(subject, 'remediation.execute') as subject, payload, COALESCE(is_poison, false) as is_poison, status FROM dlq_hybrid WHERE dlq_id = ?`, id).Scan(&item).Error; err != nil || item.DlqID == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "DLQ item not found"})
 		return
 	}
 
@@ -4657,12 +4947,10 @@ func (h *Handler) ReplayDLQ(c *gin.Context) {
 	}
 
 	hash := fmt.Sprintf("%x", sha256.Sum256(item.Payload))
-	if h.db != nil {
-		err := h.db.Exec(`UPDATE dlq_hybrid SET status = 'PROCESSING', retry_count = retry_count + 1, replayed_by = ?, payload_hash = ?, last_attempt = NOW() WHERE dlq_id = ?`, actor, hash, id).Error
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
-			return
-		}
+	err := h.db.Exec(`UPDATE dlq_hybrid SET status = 'PROCESSING', retry_count = retry_count + 1, replayed_by = ?, payload_hash = ?, last_attempt = NOW() WHERE dlq_id = ?`, actor, hash, id).Error
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+		return
 	}
 
 	if h.natsConn != nil && len(item.Payload) > 0 {
@@ -4673,27 +4961,48 @@ func (h *Handler) ReplayDLQ(c *gin.Context) {
 		_ = h.natsConn.Publish(subj, item.Payload)
 	}
 
-	if h.db != nil {
-		h.db.Exec(`UPDATE dlq_hybrid SET status = 'REPLAYED' WHERE dlq_id = ?`, id)
-	}
+	h.db.Exec(`UPDATE dlq_hybrid SET status = 'REPLAYED' WHERE dlq_id = ?`, id)
+	_ = core.WriteAuditLog(h.db, "DLQ_REPLAY", actor, "dlq:"+id, map[string]interface{}{"payload_hash": hash})
+	invalidateGovernanceMetricsCache(c.Request.Context(), h.rdb)
 	c.JSON(http.StatusOK, gin.H{"status": "success", "message": "DLQ replayed", "payload_hash": hash})
 }
 
 func (h *Handler) PurgeDLQ(c *gin.Context) {
-	id := c.Param("id")
-	if h.db != nil {
-		err := h.db.Exec(`DELETE FROM dlq_hybrid WHERE dlq_id = ?`, id).Error
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
-			return
-		}
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "access_config") {
+		return
 	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+	id := c.Param("id")
+	actor := strings.TrimSpace(c.GetString("user"))
+	if actor == "" {
+		actor = "operator"
+	}
+	err := h.db.Exec(`DELETE FROM dlq_hybrid WHERE dlq_id = ?`, id).Error
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+		return
+	}
+	_ = core.WriteAuditLog(h.db, "DLQ_PURGE", actor, "dlq:"+id, nil)
+	invalidateGovernanceMetricsCache(c.Request.Context(), h.rdb)
 	c.JSON(http.StatusOK, gin.H{"status": "success", "message": "DLQ purged"})
 }
 
 // ReplayAllDLQ processes failed DLQ items in rate-limited chunks of 50 to prevent NATS publish flood and DB locks (C-01 Fix)
 func (h *Handler) ReplayAllDLQ(c *gin.Context) {
-	actor := c.DefaultQuery("actor", "NOC_Operator")
+	if !requireGovernancePermission(h.db, c, "access_governance", "approval", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+	actor := strings.TrimSpace(c.GetString("user"))
+	if actor == "" {
+		actor = c.DefaultQuery("actor", "NOC_Operator")
+	}
 	chunkSize := 50
 	totalReplayed := 0
 
@@ -4709,7 +5018,8 @@ func (h *Handler) ReplayAllDLQ(c *gin.Context) {
 			err = h.db.Raw(`
 				SELECT dlq_id, COALESCE(subject, 'remediation.execute') as subject, payload
 				FROM dlq_hybrid
-				WHERE status != 'SUCCESS' AND status != 'REPLAYED' AND COALESCE(is_poison, false) = false
+				WHERE UPPER(COALESCE(status, '')) NOT IN ('SUCCESS', 'REPLAYED', 'RESOLVED', 'PROCESSING')
+				  AND COALESCE(is_poison, false) = false
 				ORDER BY dlq_id ASC LIMIT ?
 			`, chunkSize).Scan(&batch).Error
 		} else {
@@ -4734,6 +5044,11 @@ func (h *Handler) ReplayAllDLQ(c *gin.Context) {
 		}
 
 		time.Sleep(50 * time.Millisecond) // Rate limiting pause between chunks
+	}
+
+	if totalReplayed > 0 {
+		_ = core.WriteAuditLog(h.db, "DLQ_REPLAY_ALL", actor, "dlq_hybrid", map[string]interface{}{"total_replayed": totalReplayed})
+		invalidateGovernanceMetricsCache(c.Request.Context(), h.rdb)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"status": "success", "message": fmt.Sprintf("Chunked replay completed for %d items", totalReplayed), "total_replayed": totalReplayed})
@@ -6485,13 +6800,502 @@ func (h *Handler) ExecuteSOP(c *gin.Context) {
 	})
 }
 
+// requireGovernancePermission enforces RBAC permissions when DB is available.
+func requireGovernancePermission(db *gorm.DB, c *gin.Context, perms ...string) bool {
+	if db == nil {
+		return true
+	}
+	role := c.GetString("role")
+	for _, p := range perms {
+		if middleware.CheckPermission(db, role, p) {
+			return true
+		}
+	}
+	c.JSON(http.StatusForbidden, gin.H{
+		"status":  "error",
+		"error":   "Forbidden",
+		"message": "Role does not have required governance permission",
+	})
+	return false
+}
+
+// normalizeRecoveryMode maps UI/legacy recovery mode aliases to canonical ExecutionMode names.
+func normalizeRecoveryMode(raw string) (string, bool) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "ADVISORY":
+		return "Advisory", true
+	case "HITL", "SEMI-AUTO", "SEMI_AUTO":
+		return "HITL", true
+	case "AUTONOMOUS", "FULL-AUTO", "FULL_AUTO":
+		return "Autonomous", true
+	default:
+		return "", false
+	}
+}
+
+func invalidateGovernanceMetricsCache(ctx context.Context, rdb *redis.Client) {
+	if rdb != nil {
+		_ = rdb.Del(ctx, "cache:governance_metrics").Err()
+	}
+}
+
+func ensureChaosTable(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	_ = db.Exec(`CREATE TABLE IF NOT EXISTS governance_chaos_runs (
+		id SERIAL PRIMARY KEY,
+		run_id VARCHAR(64) NOT NULL,
+		scenario VARCHAR(200) NOT NULL,
+		status VARCHAR(32) NOT NULL DEFAULT 'INACTIVE',
+		started_by VARCHAR(100),
+		stopped_by VARCHAR(100),
+		baseline_snapshot JSONB,
+		after_snapshot JSONB,
+		readiness_score DOUBLE PRECISION DEFAULT 0,
+		started_at TIMESTAMP DEFAULT NOW(),
+		stopped_at TIMESTAMP
+	)`).Error
+}
+
+type chaosSnapshotData struct {
+	PendingApprovals    int64 `json:"pending_approvals"`
+	DLQCount            int64 `json:"dlq_count"`
+	AutonomousDecisions int64 `json:"autonomous_decisions"`
+	PendingVerification int64 `json:"pending_verification"`
+	AgentsOnline        int64 `json:"agents_online"`
+	AgentsTotal         int64 `json:"agents_total"`
+}
+
+func captureChaosSnapshot(db *gorm.DB) chaosSnapshotData {
+	var snap chaosSnapshotData
+	snap.AgentsTotal = 4
+	if db == nil {
+		return snap
+	}
+	db.Raw(`SELECT COUNT(*) FROM approval_queue WHERE status = 'PENDING'`).Scan(&snap.PendingApprovals)
+	db.Raw(`SELECT COUNT(*) FROM dlq_hybrid WHERE status = 'PENDING'`).Scan(&snap.DLQCount)
+	db.Raw(`SELECT COUNT(*) FROM autonomous_decision_records`).Scan(&snap.AutonomousDecisions)
+	db.Raw(`SELECT COUNT(*) FROM verification_logs WHERE verification_status IN ('PARTIAL','PENDING','FAILED')`).Scan(&snap.PendingVerification)
+	db.Raw(`SELECT COUNT(*) FROM agent_heartbeats WHERE UPPER(COALESCE(status, '')) = 'ONLINE' AND last_seen > NOW() - INTERVAL '15 seconds'`).Scan(&snap.AgentsOnline)
+	return snap
+}
+
+func computeChaosReadiness(db *gorm.DB, snap chaosSnapshotData, totalRuns int64) (float64, []gin.H) {
+	detectionScore := 0
+	if snap.AgentsOnline >= 4 {
+		detectionScore = 25
+	} else if snap.AgentsOnline > 0 {
+		detectionScore = int(math.Round(float64(snap.AgentsOnline) / 4.0 * 25.0))
+	}
+
+	recoveryScore := 25
+	if snap.DLQCount > 100 {
+		recoveryScore = 10
+	} else if snap.DLQCount > 0 {
+		recoveryScore = 18
+	}
+
+	verifyScore := 25
+	if db != nil {
+		var verifyTotal, verifyPass int64
+		db.Raw(`SELECT COUNT(*) FROM verification_logs`).Scan(&verifyTotal)
+		db.Raw(`SELECT COUNT(*) FROM verification_logs WHERE UPPER(COALESCE(verification_status, '')) IN ('PASSED','SUCCESS') AND COALESCE(rollback_needed, false) = false`).Scan(&verifyPass)
+		if verifyTotal > 0 {
+			verifyScore = int(math.Round(float64(verifyPass) / float64(verifyTotal) * 25.0))
+		} else {
+			verifyScore = 15
+		}
+	}
+
+	auditScore := 15
+	if totalRuns > 0 {
+		auditScore = 25
+	} else if db != nil {
+		var auditCnt int64
+		db.Raw(`SELECT COUNT(*) FROM immutable_audit_log`).Scan(&auditCnt)
+		if auditCnt > 0 {
+			auditScore = 22
+		}
+	}
+
+	totalPct := float64(detectionScore + recoveryScore + verifyScore + auditScore)
+	breakdown := []gin.H{
+		{"label": "Detection Score (Agent Heartbeat < 15s)", "score": detectionScore, "max": 25},
+		{"label": "Recovery Score (DLQ Backlog Hygiene)", "score": recoveryScore, "max": 25},
+		{"label": "Verification Score (Rule #6 Guard)", "score": verifyScore, "max": 25},
+		{"label": "Audit Score (Chaos & Immutable Tracked)", "score": auditScore, "max": 25},
+	}
+	return totalPct, breakdown
+}
+
 func (h *Handler) GetChaosStatus(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"status":               "INACTIVE",
+			"readiness_score":      0.0,
+			"active_experiments":   0,
+			"last_run":             nil,
+			"active_run":           nil,
+			"breakdown":            []gin.H{},
+			"supported_injections": []string{"Heartbeat Loss (Canary Agent)", "Netdata Delay", "Agent Offline"},
+		})
+		return
+	}
+
+	ensureChaosTable(h.db)
+	snap := captureChaosSnapshot(h.db)
+
+	var totalRuns, activeCount int64
+	h.db.Raw(`SELECT COUNT(*) FROM governance_chaos_runs`).Scan(&totalRuns)
+	h.db.Raw(`SELECT COUNT(*) FROM governance_chaos_runs WHERE status = 'ACTIVE'`).Scan(&activeCount)
+
+	type ChaosRow struct {
+		ID               uint       `json:"id" gorm:"column:id"`
+		RunID            string     `json:"run_id" gorm:"column:run_id"`
+		Scenario         string     `json:"scenario" gorm:"column:scenario"`
+		Status           string     `json:"status" gorm:"column:status"`
+		StartedBy        string     `json:"started_by" gorm:"column:started_by"`
+		StoppedBy        string     `json:"stopped_by" gorm:"column:stopped_by"`
+		BaselineSnapshot string     `json:"-" gorm:"column:baseline_snapshot"`
+		AfterSnapshot    string     `json:"-" gorm:"column:after_snapshot"`
+		ReadinessScore   float64    `json:"readiness_score" gorm:"column:readiness_score"`
+		StartedAt        time.Time  `json:"started_at" gorm:"column:started_at"`
+		StoppedAt        *time.Time `json:"stopped_at" gorm:"column:stopped_at"`
+	}
+	var latest ChaosRow
+	h.db.Raw(`SELECT id, run_id, scenario, status, COALESCE(started_by, '') as started_by, COALESCE(stopped_by, '') as stopped_by, COALESCE(baseline_snapshot::text, '{}') as baseline_snapshot, COALESCE(after_snapshot::text, '{}') as after_snapshot, readiness_score, started_at, stopped_at FROM governance_chaos_runs ORDER BY id DESC LIMIT 1`).Scan(&latest)
+
+	readinessScore, breakdown := computeChaosReadiness(h.db, snap, totalRuns)
+	statusStr := "INACTIVE"
+	if activeCount > 0 {
+		statusStr = "ACTIVE"
+	}
+
+	var latestPayload gin.H
+	var lastRunTime interface{}
+	if latest.ID > 0 {
+		var baseObj, afterObj map[string]interface{}
+		_ = json.Unmarshal([]byte(latest.BaselineSnapshot), &baseObj)
+		_ = json.Unmarshal([]byte(latest.AfterSnapshot), &afterObj)
+		lastRunTime = latest.StartedAt.Format(time.RFC3339)
+		latestPayload = gin.H{
+			"id":                latest.ID,
+			"run_id":            latest.RunID,
+			"scenario":          latest.Scenario,
+			"status":            latest.Status,
+			"started_by":        latest.StartedBy,
+			"stopped_by":        latest.StoppedBy,
+			"baseline_snapshot": baseObj,
+			"after_snapshot":    afterObj,
+			"started_at":        latest.StartedAt.Format(time.RFC3339),
+			"stopped_at":        latest.StoppedAt,
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"status":               "INACTIVE",
-		"readiness_score":      98.5,
-		"active_experiments":   0,
-		"last_run":             "2026-07-29T12:00:00Z",
-		"supported_injections": []string{"network_latency", "process_crash", "disk_pressure", "memory_leak_sim"},
+		"status":               statusStr,
+		"readiness_score":      readinessScore,
+		"active_experiments":   activeCount,
+		"total_runs":           totalRuns,
+		"last_run":             lastRunTime,
+		"latest_run":           latestPayload,
+		"live_snapshot":        snap,
+		"breakdown":            breakdown,
+		"supported_injections": []string{"Heartbeat Loss (Canary Agent)", "Netdata Delay", "Agent Offline"},
+	})
+}
+
+func (h *Handler) InjectChaos(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+	ensureChaosTable(h.db)
+
+	var body struct {
+		Scenario string `json:"scenario"`
+		RunID    string `json:"run_id"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
+		return
+	}
+	body.Scenario = strings.TrimSpace(body.Scenario)
+	if body.Scenario == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "scenario is required"})
+		return
+	}
+	var activeCnt int64
+	h.db.Raw(`SELECT COUNT(*) FROM governance_chaos_runs WHERE status = 'ACTIVE'`).Scan(&activeCnt)
+	if activeCnt > 0 {
+		c.JSON(http.StatusConflict, gin.H{"status": "error", "message": "Chaos experiment is already ACTIVE; stop current experiment before injecting a new one"})
+		return
+	}
+
+	runID := strings.TrimSpace(body.RunID)
+	if runID == "" || runID == "CH-20260720-001" {
+		runID = fmt.Sprintf("CH-%s", time.Now().Format("20060102-150405"))
+	}
+	actor := strings.TrimSpace(c.GetString("user"))
+	if actor == "" {
+		actor = "operator"
+	}
+
+	snap := captureChaosSnapshot(h.db)
+	var totalRuns int64
+	h.db.Raw(`SELECT COUNT(*) FROM governance_chaos_runs`).Scan(&totalRuns)
+	readiness, breakdown := computeChaosReadiness(h.db, snap, totalRuns+1)
+	baseBytes, _ := json.Marshal(snap)
+
+	var insertedID uint
+	err := h.db.Raw(`
+		INSERT INTO governance_chaos_runs (run_id, scenario, status, started_by, baseline_snapshot, readiness_score, started_at)
+		VALUES (?, ?, 'ACTIVE', ?, ?::jsonb, ?, NOW())
+		RETURNING id
+	`, runID, body.Scenario, actor, string(baseBytes), readiness).Scan(&insertedID).Error
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+		return
+	}
+
+	_ = core.WriteAuditLog(h.db, "CHAOS_INJECT", actor, runID, map[string]interface{}{
+		"scenario": body.Scenario,
+		"baseline": snap,
+	})
+	if h.natsConn != nil {
+		evt, _ := json.Marshal(map[string]interface{}{
+			"event":    "chaos.injected",
+			"run_id":   runID,
+			"scenario": body.Scenario,
+			"actor":    actor,
+		})
+		_ = h.natsConn.Publish("chaos.experiment.started", evt)
+	}
+	websocket.BroadcastWSEvent("chaos_updated", map[string]interface{}{
+		"status":   "ACTIVE",
+		"run_id":   runID,
+		"scenario": body.Scenario,
+		"actor":    actor,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":            "ACTIVE",
+		"id":                insertedID,
+		"run_id":            runID,
+		"scenario":          body.Scenario,
+		"readiness_score":   readiness,
+		"baseline_snapshot": snap,
+		"breakdown":         breakdown,
+		"message":           fmt.Sprintf("Chaos experiment %s (%s) recorded & dispatched", runID, body.Scenario),
+	})
+}
+
+func (h *Handler) StopChaos(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+		return
+	}
+	ensureChaosTable(h.db)
+
+	actor := strings.TrimSpace(c.GetString("user"))
+	if actor == "" {
+		actor = "operator"
+	}
+
+	afterSnap := captureChaosSnapshot(h.db)
+	var totalRuns int64
+	h.db.Raw(`SELECT COUNT(*) FROM governance_chaos_runs`).Scan(&totalRuns)
+	readiness, breakdown := computeChaosReadiness(h.db, afterSnap, totalRuns)
+	afterBytes, _ := json.Marshal(afterSnap)
+
+	var stoppedRunID string
+	_ = h.db.Raw(`SELECT run_id FROM governance_chaos_runs WHERE status = 'ACTIVE' ORDER BY id DESC LIMIT 1`).Scan(&stoppedRunID).Error
+
+	res := h.db.Exec(`
+		UPDATE governance_chaos_runs
+		SET status = 'INACTIVE', stopped_by = ?, after_snapshot = ?::jsonb, readiness_score = ?, stopped_at = NOW()
+		WHERE status = 'ACTIVE'
+	`, actor, string(afterBytes), readiness)
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": res.Error.Error()})
+		return
+	}
+
+	_ = core.WriteAuditLog(h.db, "CHAOS_EMERGENCY_STOP", actor, stoppedRunID, map[string]interface{}{
+		"rows_stopped":   res.RowsAffected,
+		"after_snapshot": afterSnap,
+	})
+	if h.natsConn != nil {
+		evt, _ := json.Marshal(map[string]interface{}{
+			"event":  "chaos.stopped",
+			"run_id": stoppedRunID,
+			"actor":  actor,
+		})
+		_ = h.natsConn.Publish("chaos.experiment.stopped", evt)
+	}
+	websocket.BroadcastWSEvent("chaos_updated", map[string]interface{}{
+		"status":         "INACTIVE",
+		"run_id":         stoppedRunID,
+		"after_snapshot": afterSnap,
+		"actor":          actor,
+	})
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":          "INACTIVE",
+		"run_id":          stoppedRunID,
+		"rows_stopped":    res.RowsAffected,
+		"readiness_score": readiness,
+		"after_snapshot":  afterSnap,
+		"breakdown":       breakdown,
+		"message":         "Emergency abort executed; all active chaos simulations stopped",
+	})
+}
+
+func (h *Handler) GetORRStatus(c *gin.Context) {
+	if !requireGovernancePermission(h.db, c, "access_governance", "view_audit", "access_config") {
+		return
+	}
+	if h.db == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"overall_status": "UNAVAILABLE",
+			"overall_score":  0.0,
+			"pillars":        []gin.H{},
+		})
+		return
+	}
+
+	var secPolicyCount, rbacCount, activeCfgCount, agentsOnline, dlqPending, auditCount, verifyPass, verifyTotal, totalDevs, onlineDevs int64
+	var latestAuditScore float64
+	var recoveryMode string
+
+	h.db.Raw(`SELECT COUNT(*) FROM security_policy_rules`).Scan(&secPolicyCount)
+	h.db.Raw(`SELECT COUNT(*) FROM rbac_policies`).Scan(&rbacCount)
+	h.db.Raw(`SELECT COUNT(*) FROM config_versions WHERE is_active = true`).Scan(&activeCfgCount)
+	h.db.Raw(`SELECT COALESCE(config_data->>'recovery_mode', 'Unknown') FROM config_versions WHERE is_active = true ORDER BY version_number DESC LIMIT 1`).Scan(&recoveryMode)
+	h.db.Raw(`SELECT COUNT(*) FROM agent_heartbeats WHERE UPPER(COALESCE(status, '')) = 'ONLINE' AND last_seen > NOW() - INTERVAL '15 seconds'`).Scan(&agentsOnline)
+	h.db.Raw(`SELECT COUNT(*) FROM dlq_hybrid WHERE status = 'PENDING'`).Scan(&dlqPending)
+	h.db.Raw(`SELECT COUNT(*) FROM immutable_audit_log`).Scan(&auditCount)
+	h.db.Raw(`SELECT COUNT(*) FROM verification_logs`).Scan(&verifyTotal)
+	h.db.Raw(`SELECT COUNT(*) FROM verification_logs WHERE UPPER(COALESCE(verification_status, '')) IN ('PASSED','SUCCESS') AND COALESCE(rollback_needed, false) = false`).Scan(&verifyPass)
+	h.db.Raw(`SELECT COUNT(*), COUNT(CASE WHEN UPPER(COALESCE(status, '')) = 'ONLINE' OR online = true THEN 1 END) FROM fleet_devices`).Row().Scan(&totalDevs, &onlineDevs)
+	h.db.Raw(`SELECT COALESCE(health_score, 0) FROM system_audits ORDER BY timestamp DESC LIMIT 1`).Scan(&latestAuditScore)
+
+	govScore := 0.0
+	if secPolicyCount >= 4 {
+		govScore += 50.0
+	} else if secPolicyCount > 0 {
+		govScore += 25.0
+	}
+	if activeCfgCount > 0 {
+		govScore += 30.0
+	}
+	if verifyTotal == 0 || verifyPass == verifyTotal {
+		govScore += 20.0
+	}
+	govStatus := "PASSED"
+	if govScore < 70 {
+		govStatus = "FAILED"
+	} else if govScore < 100 {
+		govStatus = "WARNING"
+	}
+
+	relScore := 0.0
+	if agentsOnline >= 4 {
+		relScore += 50.0
+	} else {
+		relScore += (float64(agentsOnline) / 4.0) * 50.0
+	}
+	if totalDevs > 0 {
+		relScore += (float64(onlineDevs) / float64(totalDevs)) * 30.0
+	}
+	if dlqPending == 0 {
+		relScore += 20.0
+	} else if dlqPending <= 50 {
+		relScore += 10.0
+	}
+	relScore = math.Round(relScore*10) / 10
+	relStatus := "PASSED"
+	if relScore < 50 {
+		relStatus = "FAILED"
+	} else if relScore < 85 {
+		relStatus = "WARNING"
+	}
+
+	secScore := 0.0
+	if rbacCount >= 3 {
+		secScore += 50.0
+	}
+	if auditCount > 0 {
+		secScore += 50.0
+	}
+	secStatus := "PASSED"
+	if secScore < 50 {
+		secStatus = "FAILED"
+	} else if secScore < 100 {
+		secStatus = "WARNING"
+	}
+
+	dataScore := math.Round(latestAuditScore*10) / 10
+	if dataScore > 100 {
+		dataScore = 100
+	}
+	dataStatus := "PASSED"
+	if dataScore < 50 {
+		dataStatus = "FAILED"
+	} else if dataScore < 80 {
+		dataStatus = "WARNING"
+	}
+
+	overallScore := math.Round(((govScore+relScore+secScore+dataScore)/4.0)*10) / 10
+	overallStatus := "READY"
+	if govStatus == "FAILED" || relStatus == "FAILED" || secStatus == "FAILED" || dataStatus == "FAILED" {
+		overallStatus = "BLOCKED"
+	} else if govStatus == "WARNING" || relStatus == "WARNING" || secStatus == "WARNING" || dataStatus == "WARNING" {
+		overallStatus = "DEGRADED"
+	}
+
+	pillars := []gin.H{
+		{
+			"name":   "Governance",
+			"score":  govScore,
+			"status": govStatus,
+			"detail": fmt.Sprintf("%d policy rules · Recovery=%s · Verify=%d/%d", secPolicyCount, recoveryMode, verifyPass, verifyTotal),
+		},
+		{
+			"name":   "Reliability",
+			"score":  relScore,
+			"status": relStatus,
+			"detail": fmt.Sprintf("Agents %d/4 online · Fleet %d/%d online · DLQ pending %d", agentsOnline, onlineDevs, totalDevs, dlqPending),
+		},
+		{
+			"name":   "Security",
+			"score":  secScore,
+			"status": secStatus,
+			"detail": fmt.Sprintf("%d RBAC roles · %d immutable audit records", rbacCount, auditCount),
+		},
+		{
+			"name":   "Data Integrity",
+			"score":  dataScore,
+			"status": dataStatus,
+			"detail": fmt.Sprintf("Latest SystemAudit health score %.1f%%", latestAuditScore),
+		},
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"overall_status": overallStatus,
+		"overall_score":  overallScore,
+		"checked_at":     time.Now().UTC().Format(time.RFC3339),
+		"pillars":        pillars,
 	})
 }
 

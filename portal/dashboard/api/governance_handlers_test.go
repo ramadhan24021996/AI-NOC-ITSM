@@ -23,7 +23,7 @@ func TestGovernanceHandlers_Endpoints(t *testing.T) {
 	r.POST("/api/governance/learning_gate/rollback", h.RollbackLearningGatePolicy)
 	r.GET("/api/governance/learning_gate/history", h.GetLearningGateHistory)
 
-	t.Run("GetTopResolutions returns default fallback resolution data", func(t *testing.T) {
+	t.Run("GetTopResolutions returns empty slice with nil DB without hardcoded fake data", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		req, _ := http.NewRequest("GET", "/api/governance/top_resolutions", nil)
 		r.ServeHTTP(w, req)
@@ -35,12 +35,12 @@ func TestGovernanceHandlers_Endpoints(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("Failed to parse response JSON: %v", err)
 		}
-		if len(resp) == 0 {
-			t.Errorf("Expected non-empty top resolutions list")
+		if len(resp) != 0 {
+			t.Errorf("Expected empty resolutions slice on nil DB (no fake fallback), got %v", resp)
 		}
 	})
 
-	t.Run("GetSLACompliance returns site SLA compliance map", func(t *testing.T) {
+	t.Run("GetSLACompliance returns empty map with nil DB without fake cities", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		req, _ := http.NewRequest("GET", "/api/governance/sla_compliance", nil)
 		r.ServeHTTP(w, req)
@@ -52,8 +52,8 @@ func TestGovernanceHandlers_Endpoints(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 			t.Fatalf("Failed to parse response JSON: %v", err)
 		}
-		if _, ok := resp["BOGOR"]; !ok {
-			t.Errorf("Expected site 'BOGOR' in SLA compliance response")
+		if len(resp) != 0 {
+			t.Errorf("Expected empty SLA map on nil DB (no fake cities), got %v", resp)
 		}
 	})
 

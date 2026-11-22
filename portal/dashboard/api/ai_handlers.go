@@ -273,6 +273,30 @@ func (h *Handler) GetAIStats(c *gin.Context) {
 		h.db.Table("knowledge_vectors").Count(&ragCount)
 	}
 
+	// Pre-compute real aggregate telemetry from ai_reflection_logs and incident_feedback
+	var globalReflConf, globalClassifAcc, globalSpeedScore float64
+	if h.db != nil {
+		h.db.Raw(`SELECT COALESCE(AVG(CASE WHEN confidence_score <= 1 THEN confidence_score * 100.0 ELSE confidence_score END), 0) FROM ai_reflection_logs WHERE confidence_score > 0`).Scan(&globalReflConf)
+		var fbTotal, fbGood int64
+		h.db.Table("incident_feedback").Count(&fbTotal)
+		h.db.Table("incident_feedback").Where("score >= 0.8").Count(&fbGood)
+		if fbTotal > 0 {
+			globalClassifAcc = float64(fbGood) / float64(fbTotal) * 100.0
+		}
+		var avgMs float64
+		h.db.Raw(`SELECT COALESCE(AVG(decision_time_ms), 0) FROM ai_reflection_logs WHERE decision_time_ms > 0`).Scan(&avgMs)
+		if avgMs > 0 {
+			// Normalize latency into 0..100 score (sub-500ms = ~95+, 5000ms = 0)
+			globalSpeedScore = 100.0 - (avgMs / 50.0)
+			if globalSpeedScore < 0 {
+				globalSpeedScore = 0
+			}
+			if globalSpeedScore > 100 {
+				globalSpeedScore = 100
+			}
+		}
+	}
+
 	for key, cfg := range aiCfg {
 		enabled, _ := cfg["enabled"].(bool)
 		name, _ := cfg["name"].(string)
@@ -281,11 +305,40 @@ func (h *Handler) GetAIStats(c *gin.Context) {
 		var confAvg, accAvg, speedAvg, covAvg, precAvg float64 = 0.0, 0.0, 0.0, 0.0, 0.0
 
 		if h.db != nil && enabled {
-			confAvg = 88.5
-			accAvg = 92.0
-			speedAvg = 85.0
-			covAvg = 90.0
-			precAvg = 91.5
+			var modelConf, modelMs float64
+			var modelCount int64
+			pattern := "%" + strings.ToLower(key) + "%"
+			if name != "" {
+				patternName := "%" + strings.ToLower(strings.Split(name, " ")[0]) + "%"
+				h.db.Raw(`SELECT COUNT(*), COALESCE(AVG(CASE WHEN confidence_score <= 1 THEN confidence_score * 100.0 ELSE confidence_score END), 0), COALESCE(AVG(NULLIF(decision_time_ms, 0)), 0) FROM ai_reflection_logs WHERE LOWER(COALESCE(ai_models_used, '')) LIKE ? OR LOWER(COALESCE(ai_models_used, '')) LIKE ?`, pattern, patternName).Row().Scan(&modelCount, &modelConf, &modelMs)
+			} else {
+				h.db.Raw(`SELECT COUNT(*), COALESCE(AVG(CASE WHEN confidence_score <= 1 THEN confidence_score * 100.0 ELSE confidence_score END), 0), COALESCE(AVG(NULLIF(decision_time_ms, 0)), 0) FROM ai_reflection_logs WHERE LOWER(COALESCE(ai_models_used, '')) LIKE ?`, pattern).Row().Scan(&modelCount, &modelConf, &modelMs)
+			}
+			if modelCount > 0 {
+				confAvg = modelConf
+				accAvg = globalClassifAcc
+				if modelMs > 0 {
+					speedAvg = 100.0 - (modelMs / 50.0)
+					if speedAvg < 0 {
+						speedAvg = 0
+					}
+					if speedAvg > 100 {
+						speedAvg = 100
+					}
+				} else {
+					speedAvg = globalSpeedScore
+				}
+				var totalLogs int64
+				h.db.Table("ai_reflection_logs").Count(&totalLogs)
+				if totalLogs > 0 {
+					covAvg = float64(modelCount) / float64(totalLogs) * 100.0
+				}
+				precAvg = confAvg
+			} else {
+				confAvg = globalReflConf
+				accAvg = globalClassifAcc
+				speedAvg = globalSpeedScore
+			}
 		}
 
 		modelList = append(modelList, gin.H{

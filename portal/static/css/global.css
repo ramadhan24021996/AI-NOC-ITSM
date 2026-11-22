@@ -1075,6 +1075,20 @@
       margin-bottom: 12px
     }
 
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 12px
+    }
+
+    .gov-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 12px;
+      margin-bottom: 16px
+    }
+
     .grid-auto {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -2373,6 +2387,28 @@
 
       .grid-3 {
         grid-template-columns: repeat(2, 1fr)
+      }
+
+      .grid-4 {
+        grid-template-columns: repeat(2, 1fr)
+      }
+
+      .gov-kpi-grid {
+        grid-template-columns: repeat(3, 1fr)
+      }
+    }
+
+    @media(max-width:768px) {
+      .grid-4,
+      .gov-kpi-grid {
+        grid-template-columns: repeat(2, 1fr)
+      }
+    }
+
+    @media(max-width:480px) {
+      .grid-4,
+      .gov-kpi-grid {
+        grid-template-columns: 1fr
       }
     }
 

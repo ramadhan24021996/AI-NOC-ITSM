@@ -6,12 +6,29 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+
+	"go_incident_analysis/portal/dashboard/middleware"
 )
 
 // registerSprintORoutes wires all Sprint O Governance API endpoints.
-// All endpoints are READ-ONLY per HITL policy.
+// All endpoints are READ-ONLY per HITL policy and protected by governance RBAC.
 func registerSprintORoutes(r *gin.Engine, db *gorm.DB) {
-	gov := r.Group("/api/sprint_o")
+	gov := r.Group("/api/sprint_o", func(c *gin.Context) {
+		if db == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database unavailable"})
+			c.Abort()
+			return
+		}
+		role := c.GetString("role")
+		if !middleware.CheckPermission(db, role, "access_governance") &&
+			!middleware.CheckPermission(db, role, "view_audit") &&
+			!middleware.CheckPermission(db, role, "access_config") {
+			c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "Forbidden", "message": "Role lacks governance permission"})
+			c.Abort()
+			return
+		}
+		c.Next()
+	})
 
 	// ── O1: Engineer Benchmark ─────────────────────────────────────────────
 	gov.GET("/benchmark", func(c *gin.Context) {

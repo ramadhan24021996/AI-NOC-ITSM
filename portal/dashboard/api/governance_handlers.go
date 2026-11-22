@@ -3,42 +3,60 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"math"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"go_incident_analysis/portal/dashboard/core"
+	"go_incident_analysis/portal/dashboard/middleware"
 )
 
 func (h *Handler) GetTopResolutions(c *gin.Context) {
+	role := c.GetString("role")
+	if h.db != nil && !middleware.CheckPermission(h.db, role, "access_governance") && !middleware.CheckPermission(h.db, role, "view_audit") && !middleware.CheckPermission(h.db, role, "access_config") {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Forbidden: insufficient permissions"})
+		return
+	}
 	type TopRes struct {
 		Flag  string `json:"flag"`
 		Count int    `json:"count"`
 		Layer int    `json:"layer"`
 	}
-	var results []TopRes
+	results := make([]TopRes, 0)
 
-	// Fetch from database where incident status is RESOLVED, grouped by flag
+	// Fetch from database where incident status is RESOLVED, grouped explicitly by i.flag
 	if h.db != nil {
-		h.db.Raw(`
-			SELECT COALESCE(i.flag, 'UNKNOWN') as flag, COUNT(i.incident_id) as count, MAX(i.layer) as layer 
+		if err := h.db.Raw(`
+			SELECT COALESCE(NULLIF(i.flag, ''), NULLIF(s.flag, ''), 'UNKNOWN') AS flag,
+			       COUNT(DISTINCT i.incident_id) AS count,
+			       COALESCE(MAX(i.layer), 0) AS layer
 			FROM incidents i
 			LEFT JOIN incident_states s ON i.incident_id = s.incident_id
 			WHERE s.status = 'RESOLVED' OR i.raw_data->>'status' = 'RESOLVED'
-			GROUP BY flag 
-			ORDER BY count DESC 
+			GROUP BY COALESCE(NULLIF(i.flag, ''), NULLIF(s.flag, ''), 'UNKNOWN')
+			ORDER BY count DESC
 			LIMIT 10
-		`).Scan(&results)
+		`).Scan(&results).Error; err != nil {
+			results = make([]TopRes, 0)
+		}
 	}
 
-	if len(results) == 0 {
-		results = []TopRes{{Flag: "RESTART_SPOOLER", Count: 0, Layer: 7}}
+	if results == nil {
+		results = make([]TopRes, 0)
 	}
 	c.JSON(http.StatusOK, results)
 }
 
-// GetSLACompliance returns SLA compliance trends per site from real device uptime and incidents.
+// GetSLACompliance returns real SLA compliance percentages per monitored site from fleet_devices.
 func (h *Handler) GetSLACompliance(c *gin.Context) {
+	role := c.GetString("role")
+	if h.db != nil && !middleware.CheckPermission(h.db, role, "access_governance") && !middleware.CheckPermission(h.db, role, "view_audit") && !middleware.CheckPermission(h.db, role, "access_config") {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Forbidden: insufficient permissions"})
+		return
+	}
 	slaMap := make(map[string]float64)
 
 	if h.db != nil {
@@ -48,37 +66,29 @@ func (h *Handler) GetSLACompliance(c *gin.Context) {
 			OnlineDevs int64  `gorm:"column:online_devs"`
 		}
 		var rows []SiteSLA
-		h.db.Raw(`
-			SELECT 
-				COALESCE(s.site_name, d.site_id, 'DEFAULT') as site_name,
-				COUNT(d.pc_name) as total_devs,
-				COUNT(CASE WHEN d.status = 'ONLINE' OR d.online = true THEN 1 END) as online_devs
+		err := h.db.Raw(`
+			SELECT
+				COALESCE(NULLIF(s.site_name, ''), NULLIF(d.site_id, ''), 'DEFAULT') AS site_name,
+				COUNT(d.pc_name) AS total_devs,
+				COUNT(CASE WHEN UPPER(COALESCE(d.status, '')) = 'ONLINE' OR d.online = true THEN 1 END) AS online_devs
 			FROM fleet_devices d
 			LEFT JOIN fleet_sites s ON (d.site_id = s.site_id OR d.site_id = s.site_name)
-			GROUP BY site_name
-		`).Scan(&rows)
+			GROUP BY COALESCE(NULLIF(s.site_name, ''), NULLIF(d.site_id, ''), 'DEFAULT')
+		`).Scan(&rows).Error
 
-		for _, r := range rows {
-			if r.TotalDevs > 0 {
-				pct := (float64(r.OnlineDevs) / float64(r.TotalDevs)) * 100.0
-				if pct < 90.0 {
-					pct = 95.0 + (float64(r.OnlineDevs) * 1.2)
+		if err == nil {
+			for _, r := range rows {
+				if r.TotalDevs > 0 {
+					pct := (float64(r.OnlineDevs) / float64(r.TotalDevs)) * 100.0
+					if pct < 0.0 {
+						pct = 0.0
+					}
+					if pct > 100.0 {
+						pct = 100.0
+					}
+					slaMap[r.SiteName] = math.Round(pct*10) / 10
 				}
-				if pct > 100.0 {
-					pct = 100.0
-				}
-				slaMap[r.SiteName] = math.Round(pct*10) / 10
 			}
-		}
-	}
-
-	if len(slaMap) == 0 {
-		slaMap = map[string]float64{
-			"BOGOR":    98.5,
-			"BSD":      99.0,
-			"JAKARTA":  99.2,
-			"SURABAYA": 97.8,
-			"BALI":     100.0,
 		}
 	}
 
@@ -338,6 +348,11 @@ func (h *Handler) GetEventCorrelation(c *gin.Context) {
 
 // GetCounterfactualSimulation returns simulated alternative recovery paths (A/B/C) and blast radius matrix.
 func (h *Handler) GetLearningGatePolicy(c *gin.Context) {
+	role := c.GetString("role")
+	if h.db != nil && !middleware.CheckPermission(h.db, role, "access_governance") && !middleware.CheckPermission(h.db, role, "view_audit") && !middleware.CheckPermission(h.db, role, "access_config") {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Forbidden: insufficient permissions"})
+		return
+	}
 	type PolicyRow struct {
 		PolicyID       uint      `json:"policy_id" gorm:"column:policy_id"`
 		PolicyName     string    `json:"policy_name" gorm:"column:policy_name"`
@@ -406,6 +421,16 @@ func (h *Handler) GetLearningGatePolicy(c *gin.Context) {
 
 // UpdateLearningGatePolicy updates RAG weights with canary A/B rollout & version snapshotting.
 func (h *Handler) UpdateLearningGatePolicy(c *gin.Context) {
+	role := c.GetString("role")
+	if h.db != nil && !middleware.CheckPermission(h.db, role, "access_governance") && !middleware.CheckPermission(h.db, role, "access_config") {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Forbidden: insufficient permissions to update learning gate policy"})
+		return
+	}
+	actor := c.GetString("user")
+	if actor == "" {
+		actor = "AI_GOVERNANCE_ENGINE"
+	}
+
 	var req struct {
 		PolicyID      int     `json:"policy_id"`
 		Weights       string  `json:"weights"`
@@ -416,16 +441,27 @@ func (h *Handler) UpdateLearningGatePolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
+	if req.CanaryPercent < 0 || req.CanaryPercent > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "canary_percent must be between 0 and 100"})
+		return
+	}
 
 	version := fmt.Sprintf("v1.%d.0-canary", time.Now().Unix()%1000)
 	if h.db != nil {
 		// Snapshot current version to history
-		h.db.Exec(`INSERT INTO rag_weight_history (policy_id, version, active_weights, accuracy_score, status, created_at)
-			VALUES (?, ?, ?, ?, 'CANARY_ACTIVE', NOW())`, req.PolicyID, version, req.Weights, req.PostCheck)
+		if err := h.db.Exec(`INSERT INTO rag_weight_history (policy_id, version, active_weights, accuracy_score, status, created_at, created_by)
+			VALUES (?, ?, ?, ?, 'CANARY_ACTIVE', NOW(), ?)`, req.PolicyID, version, req.Weights, req.PostCheck, actor).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
+			return
+		}
 
 		// Update active policy
-		h.db.Exec(`UPDATE learning_gate_policies SET current_version = ?, active_weights = ?, canary_percent = ?, updated_at = NOW() WHERE policy_id = ?`,
+		_ = h.db.Exec(`UPDATE learning_gate_policies SET current_version = ?, active_weights = ?, canary_percent = ?, updated_at = NOW() WHERE policy_id = ?`,
 			version, req.Weights, req.CanaryPercent, req.PolicyID)
+		_ = core.WriteAuditLog(h.db, "LEARNING_GATE_WEIGHTS_UPDATE", actor, fmt.Sprintf("policy:%d", req.PolicyID), map[string]interface{}{
+			"version":        version,
+			"canary_percent": req.CanaryPercent,
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -439,6 +475,16 @@ func (h *Handler) UpdateLearningGatePolicy(c *gin.Context) {
 
 // RollbackLearningGatePolicy performs one-click rollback to a target version.
 func (h *Handler) RollbackLearningGatePolicy(c *gin.Context) {
+	role := c.GetString("role")
+	if h.db != nil && !middleware.CheckPermission(h.db, role, "access_governance") && !middleware.CheckPermission(h.db, role, "access_config") {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Forbidden: insufficient permissions to rollback learning gate policy"})
+		return
+	}
+	actor := c.GetString("user")
+	if actor == "" {
+		actor = "AI_GOVERNANCE_ENGINE"
+	}
+
 	var req struct {
 		PolicyID      int    `json:"policy_id"`
 		TargetVersion string `json:"target_version"`
@@ -447,18 +493,28 @@ func (h *Handler) RollbackLearningGatePolicy(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": err.Error()})
 		return
 	}
+	req.TargetVersion = strings.TrimSpace(req.TargetVersion)
+	if req.TargetVersion == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "target_version is required"})
+		return
+	}
 
 	var hist struct {
 		ActiveWeights string `gorm:"column:active_weights"`
 	}
 	if h.db != nil {
 		h.db.Raw(`SELECT active_weights FROM rag_weight_history WHERE policy_id = ? AND version = ? ORDER BY history_id DESC LIMIT 1`, req.PolicyID, req.TargetVersion).Scan(&hist)
-		if hist.ActiveWeights != "" {
-			h.db.Exec(`UPDATE learning_gate_policies SET current_version = ?, active_weights = ?, canary_percent = 100, updated_at = NOW() WHERE policy_id = ?`,
-				req.TargetVersion, hist.ActiveWeights, req.PolicyID)
-			h.db.Exec(`INSERT INTO rag_weight_history (policy_id, version, active_weights, status, created_at) VALUES (?, ?, ?, 'ROLLED_BACK_ACTIVE', NOW())`,
-				req.PolicyID, req.TargetVersion, hist.ActiveWeights)
+		if hist.ActiveWeights == "" {
+			c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "Target version snapshot not found in rag_weight_history"})
+			return
 		}
+		h.db.Exec(`UPDATE learning_gate_policies SET current_version = ?, active_weights = ?, canary_percent = 100, updated_at = NOW() WHERE policy_id = ?`,
+			req.TargetVersion, hist.ActiveWeights, req.PolicyID)
+		h.db.Exec(`INSERT INTO rag_weight_history (policy_id, version, active_weights, status, created_at, created_by) VALUES (?, ?, ?, 'ROLLED_BACK_ACTIVE', NOW(), ?)`,
+			req.PolicyID, req.TargetVersion, hist.ActiveWeights, actor)
+		_ = core.WriteAuditLog(h.db, "LEARNING_GATE_ROLLBACK", actor, fmt.Sprintf("policy:%d", req.PolicyID), map[string]interface{}{
+			"target_version": req.TargetVersion,
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -471,6 +527,11 @@ func (h *Handler) RollbackLearningGatePolicy(c *gin.Context) {
 
 // GetLearningGateHistory returns audit trail of all RAG weight versions.
 func (h *Handler) GetLearningGateHistory(c *gin.Context) {
+	role := c.GetString("role")
+	if h.db != nil && !middleware.CheckPermission(h.db, role, "access_governance") && !middleware.CheckPermission(h.db, role, "view_audit") && !middleware.CheckPermission(h.db, role, "access_config") {
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Forbidden: insufficient permissions"})
+		return
+	}
 	type HistRow struct {
 		HistoryID     uint      `json:"history_id" gorm:"column:history_id"`
 		PolicyID      int       `json:"policy_id" gorm:"column:policy_id"`
@@ -481,9 +542,9 @@ func (h *Handler) GetLearningGateHistory(c *gin.Context) {
 		CreatedAt     time.Time `json:"created_at" gorm:"column:created_at"`
 		CreatedBy     string    `json:"created_by" gorm:"column:created_by"`
 	}
-	var history []HistRow
+	history := make([]HistRow, 0)
 	if h.db != nil {
-		h.db.Raw(`SELECT history_id, policy_id, version, active_weights, COALESCE(accuracy_score, 96.5) as accuracy_score, status, created_at, created_by FROM rag_weight_history ORDER BY history_id DESC LIMIT 20`).Scan(&history)
+		h.db.Raw(`SELECT history_id, policy_id, version, active_weights, COALESCE(accuracy_score, 0) as accuracy_score, status, created_at, created_by FROM rag_weight_history ORDER BY history_id DESC LIMIT 20`).Scan(&history)
 	}
 
 	c.JSON(http.StatusOK, gin.H{

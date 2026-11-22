@@ -86,6 +86,11 @@
                 if (bus && bus.emit) {
                   bus.emit('playbook:updated', data);
                 }
+              } else if (msg.event === 'approval_queue_updated' || msg.event === 'recovery_mode_updated' || msg.event === 'chaos_updated') {
+                const data = msg.data || {};
+                if (bus && bus.emit) {
+                  bus.emit('governance:updated', { event: msg.event, ...data });
+                }
               } else if (msg.event === 'incident_event') {
                 const data = msg.data;
                 let severity = 'INFO';

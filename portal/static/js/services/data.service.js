@@ -16,7 +16,7 @@
       async fetch(endpoint, opts = {}, _isRetry = false) {
         try {
           const mergedHeaders = { 'Accept': 'application/json', 'Content-Type': 'application/json', ...(opts.headers || {}) };
-          const token = sessionStorage.getItem('noc_jwt_token');
+          const token = sessionStorage.getItem('noc_jwt_token') || localStorage.getItem('noc_jwt_token');
           if (token) {
             mergedHeaders['Authorization'] = 'Bearer ' + token;
             mergedHeaders['X-CSRF-Token'] = token;
@@ -40,6 +40,33 @@
         } catch (e) {
           console.warn(`[API Info] ${endpoint}:`, e.message);
           return null;
+        }
+      },
+      async fetchWithStatus(endpoint, opts = {}) {
+        try {
+          const mergedHeaders = { 'Accept': 'application/json', 'Content-Type': 'application/json', ...(opts.headers || {}) };
+          const token = sessionStorage.getItem('noc_jwt_token') || localStorage.getItem('noc_jwt_token');
+          if (token) {
+            mergedHeaders['Authorization'] = 'Bearer ' + token;
+            mergedHeaders['X-CSRF-Token'] = token;
+          }
+          const finalOpts = { ...opts };
+          delete finalOpts.headers;
+          const resp = await fetch(CFG.API + endpoint, {
+            headers: mergedHeaders,
+            signal: AbortSignal.timeout(15000),
+            ...finalOpts
+          });
+          let parsed = null;
+          try {
+            parsed = await resp.json();
+          } catch (_) {
+            parsed = null;
+          }
+          const msg = (parsed && (parsed.message || parsed.error)) || ('HTTP ' + resp.status);
+          return { ok: resp.ok, status: resp.status, data: parsed, message: msg };
+        } catch (e) {
+          return { ok: false, status: 0, data: null, message: e.message || 'Network error' };
         }
       },
       async loadSites() {
@@ -250,8 +277,10 @@
         if (!data || !Array.isArray(data)) data = [];
         return data;
       },
-      async loadAIDecisionLogs(limit = 50, search = "") {
-        let resp = await this.fetch(`/api/ai_decision_logs?limit=${limit}&search=${encodeURIComponent(search)}`);
+      async loadAIDecisionLogs(limit = 50, search = "", extraQuery = "") {
+        let url = `/api/ai_decision_logs?limit=${limit}&search=${encodeURIComponent(search)}`;
+        if (extraQuery) url += `&${extraQuery}`;
+        let resp = await this.fetch(url);
         if (!resp) return [];
         if (Array.isArray(resp)) return resp;
         if (resp.data && Array.isArray(resp.data)) return resp.data;
@@ -261,21 +290,32 @@
         try {
           const m = await this.fetch('/api/governance_metrics');
           if (m) {
-            setEl('kpi-gov-auto-decisions', m.autonomous_decisions || 0);
-            setEl('kpi-gov-auto-success', (m.autonomous_success_rate || 0).toFixed(1) + '%');
-            setEl('kpi-gov-verify-success', (m.verification_success_rate || 0).toFixed(1) + '%');
-            setEl('kpi-gov-confidence', (m.average_confidence || 0).toFixed(1) + '%');
-            
-            let hitlRate = 0;
-            if (m.autonomous_decisions > 0) {
-              hitlRate = ((m.hitl_count || 0) / m.autonomous_decisions) * 100;
-            }
+            const totalDec = Number(m.autonomous_decisions ?? 0);
+            const resDec = Number(m.resolved_decisions ?? 0);
+            const verPass = Number(m.verified_passed ?? 0);
+            const verLogsPass = Number(m.verification_logs_passed ?? 0);
+            const verLogsTotal = Number(m.verification_logs_total ?? 0);
+            const hitlApproved = Number(m.hitl_approved_count ?? 0);
+            const hitlRejected = Number(m.hitl_rejected_count ?? 0);
+            const hitlRate = m.hitl_approval_rate !== undefined
+              ? Number(m.hitl_approval_rate || 0)
+              : ((hitlApproved + hitlRejected) > 0 ? (hitlApproved / (hitlApproved + hitlRejected)) * 100 : 0);
+
+            setEl('kpi-gov-auto-decisions', totalDec.toLocaleString());
+            setEl('kpi-gov-auto-success', Number(m.autonomous_success_rate || 0).toFixed(1) + '%');
+            setEl('kpi-gov-auto-success-sub', `${resDec.toLocaleString()} / ${totalDec.toLocaleString()} RESOLVED`);
+            setEl('kpi-gov-verify-success', Number(m.verification_success_rate || 0).toFixed(1) + '%');
+            setEl('kpi-gov-verify-sub', `ADR: ${verPass}/${totalDec} · Logs: ${verLogsPass}/${verLogsTotal}`);
+            setEl('kpi-gov-confidence', Number(m.average_confidence || 0).toFixed(1) + '%');
             setEl('kpi-gov-hitl-rate', hitlRate.toFixed(1) + '%');
-            
-            setEl('kpi-gov-abort-rate', m.abort_count || 0);
+            setEl('kpi-gov-hitl-sub', `${hitlApproved} approved · ${hitlRejected} rejected`);
+            setEl('kpi-gov-abort-rate', `${m.abort_count || 0}`);
+            setEl('kpi-gov-abort-sub', `Escalation ${Number(m.escalation_rate || 0).toFixed(1)}% · Override ${m.policy_override_count || 0}`);
           }
+          return m;
         } catch (e) {
           console.error("Failed to refresh governance metrics", e);
+          return null;
         }
       },
       async loadRecoveryMode() {

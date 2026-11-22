@@ -179,6 +179,9 @@
         if (id === 'playbooks' && Panels.playbooks?.startAutoRefresh) Panels.playbooks.startAutoRefresh();
         else if (Panels.playbooks?.stopAutoRefresh) Panels.playbooks.stopAutoRefresh();
 
+        if (id === 'gov' && Panels.gov?.startAutoRefresh) Panels.gov.startAutoRefresh();
+        else if (Panels.gov?.stopAutoRefresh) Panels.gov.stopAutoRefresh();
+
         if (id === 'ai_lifecycle_topology' && window.AiLiveFlow) setTimeout(() => AiLiveFlow.init(), 100);
         if (id === 'jarvis_voice_overview') {
           setTimeout(() => {
