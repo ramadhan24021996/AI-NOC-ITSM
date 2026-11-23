@@ -201,7 +201,7 @@ class RAGEngine:
                            (1 - (embedding <=> %s::vector)) as similarity_score
                     FROM knowledge_vectors
                     WHERE embedding IS NOT NULL
-                      AND COALESCE(status, 'ACTIVE') NOT IN ('ARCHIVED', 'REJECTED')
+                      AND COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')
                     ORDER BY embedding <=> %s::vector
                     LIMIT %s
                 """, (vector_str, vector_str, limit))
@@ -386,16 +386,18 @@ class RAGEngine:
                             )
                         ) AS bm25_score
                     FROM knowledge_vectors
-                    WHERE
-                        (
-                            setweight(to_tsvector(%(cfg)s, coalesce(symptoms, '')),    'A') ||
-                            setweight(to_tsvector(%(cfg)s, coalesce(title, '')),       'B') ||
-                            setweight(to_tsvector(%(cfg)s, coalesce(root_cause, '')), 'C') ||
-                            setweight(to_tsvector(%(cfg)s, coalesce(resolution, '')), 'D')
-                        ) @@ to_tsquery(%(cfg)s, %(fts_q)s)
-                        OR title ILIKE %(ilike)s
-                        OR symptoms ILIKE %(ilike)s
-                        OR resolution ILIKE %(ilike)s
+                    WHERE COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')
+                      AND (
+                            (
+                                setweight(to_tsvector(%(cfg)s, coalesce(symptoms, '')),    'A') ||
+                                setweight(to_tsvector(%(cfg)s, coalesce(title, '')),       'B') ||
+                                setweight(to_tsvector(%(cfg)s, coalesce(root_cause, '')), 'C') ||
+                                setweight(to_tsvector(%(cfg)s, coalesce(resolution, '')), 'D')
+                            ) @@ to_tsquery(%(cfg)s, %(fts_q)s)
+                            OR title ILIKE %(ilike)s
+                            OR symptoms ILIKE %(ilike)s
+                            OR resolution ILIKE %(ilike)s
+                      )
                     ORDER BY bm25_score DESC
                     LIMIT %(lim)s
                 """, {
@@ -437,7 +439,8 @@ class RAGEngine:
                         SELECT incident_id, title, symptoms, root_cause, resolution,
                                0.1::float AS bm25_score
                         FROM knowledge_vectors
-                        WHERE title ILIKE %(p)s OR symptoms ILIKE %(p)s
+                        WHERE COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')
+                          AND (title ILIKE %(p)s OR symptoms ILIKE %(p)s)
                         ORDER BY incident_id
                         LIMIT %(lim)s
                     """, {"p": f"%{first_token}%", "lim": limit})
