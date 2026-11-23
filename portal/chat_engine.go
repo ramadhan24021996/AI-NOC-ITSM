@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +23,7 @@ import (
 
 	"go_incident_analysis/SERVER/go_core/ai"
 	"go_incident_analysis/SERVER/go_core/database"
+	"go_incident_analysis/SERVER/go_core/security"
 	"go_incident_analysis/portal/dashboard/api"
 	"go_incident_analysis/portal/dashboard/core"
 	"go_incident_analysis/portal/dashboard/knowledge"
@@ -1108,32 +1106,20 @@ func handleOperatorSendMessage(event ChatEvent, db *gorm.DB) {
 			}
 
 			// Send SHOW_NOTIFICATION socket command
-			addr := net.JoinHostPort(devIP, "10000")
-			conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
-			if err == nil {
-				ts := time.Now().Unix()
-				execID := fmt.Sprintf("cmd-%d", ts)
-				secretKey := agentHMACKey()
-				paramsBytes, _ := json.Marshal(notifPayload)
-				paramsHashArr := sha256.Sum256(paramsBytes)
-				paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-				msgToSign := fmt.Sprintf("SHOW_NOTIFICATION:%d:%s:%s", ts, paramsHashHex, execID)
-
-				mac := hmac.New(sha256.New, secretKey)
-				mac.Write([]byte(msgToSign))
-				token := hex.EncodeToString(mac.Sum(nil))
-
-				payload := map[string]interface{}{
-					"command":      "SHOW_NOTIFICATION",
-					"params":       notifPayload,
-					"token":        token,
-					"timestamp":    ts,
-					"execution_id": execID,
+			secretKey := agentHMACKey()
+			if len(secretKey) > 0 {
+				execID := uuid.NewString()
+				payload, signErr := security.BuildSignedCommandEnvelopeV2(secretKey, event.ClientID, "SHOW_NOTIFICATION", "", execID, notifPayload)
+				if signErr == nil {
+					addr := net.JoinHostPort(devIP, "10000")
+					conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+					if err == nil {
+						pBytes, _ := json.Marshal(payload)
+						_, _ = conn.Write(append(pBytes, '\n'))
+						conn.Close()
+						fmt.Printf("[NOTIF] Desktop notification pushed to %s (%s:10000)\n", event.ClientID, devIP)
+					}
 				}
-				pBytes, _ := json.Marshal(payload)
-				_, _ = conn.Write(append(pBytes, '\n'))
-				conn.Close()
-				fmt.Printf("[NOTIF] Desktop notification pushed to %s (%s:10000)\n", event.ClientID, devIP)
 			}
 		}
 	}()

@@ -2,9 +2,6 @@ package api
 
 import (
 	"bufio"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"go_incident_analysis/SERVER/go_core/security"
 )
 
 // ValidateCommandSafety provides a dual-layer security guardrail: AST-like canonicalization & Playbook Whitelist check.
@@ -176,33 +175,17 @@ func (h *Handler) OrchestratorCommand(c *gin.Context) {
 		req.Params = make(map[string]interface{})
 	}
 
-	execID := fmt.Sprintf("exec_%d", time.Now().UnixNano())
-	paramsBytes, _ := json.Marshal(req.Params)
-	paramsHashArr := sha256.Sum256(paramsBytes)
-	paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-
-	ts := time.Now().Unix()
 	secretKey := agentHMACKey()
-	msgToSign := fmt.Sprintf("%s:%d:%s:%s", req.Command, ts, paramsHashHex, execID)
-
-	mac := hmac.New(sha256.New, secretKey)
-	mac.Write([]byte(msgToSign))
-	token := hex.EncodeToString(mac.Sum(nil))
-
-	type AgentCommandPayload struct {
-		Command     string                 `json:"command"`
-		Params      map[string]interface{} `json:"params"`
-		Token       string                 `json:"token"`
-		Timestamp   int64                  `json:"timestamp"`
-		ExecutionID string                 `json:"execution_id"`
+	if len(secretKey) == 0 {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Agent command signing key is not configured"})
+		return
 	}
 
-	payload := AgentCommandPayload{
-		Command:     req.Command,
-		Params:      req.Params,
-		Token:       token,
-		Timestamp:   ts,
-		ExecutionID: execID,
+	execID := uuid.NewString()
+	payload, err := security.BuildSignedCommandEnvelopeV2(secretKey, fd.PCName, req.Command, "", execID, req.Params)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Failed to sign agent command envelope"})
+		return
 	}
 
 	addr := net.JoinHostPort(ip, "10000")
@@ -322,30 +305,19 @@ func sendSocketCommand(ip string, command string, params map[string]interface{})
 
 	_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
 
-	ts := time.Now().Unix()
-	execID := fmt.Sprintf("cmd-%d", ts)
 	secretKey := agentHMACKey()
+	if len(secretKey) == 0 {
+		return fmt.Errorf("agent command signing key is not configured")
+	}
 
 	if params == nil {
 		params = make(map[string]interface{})
 	}
 
-	paramsBytes, _ := json.Marshal(params)
-	paramsHashArr := sha256.Sum256(paramsBytes)
-	paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-
-	msgToSign := fmt.Sprintf("%s:%d:%s:%s", command, ts, paramsHashHex, execID)
-
-	mac := hmac.New(sha256.New, secretKey)
-	mac.Write([]byte(msgToSign))
-	token := hex.EncodeToString(mac.Sum(nil))
-
-	payload := map[string]interface{}{
-		"command":      command,
-		"params":       params,
-		"token":        token,
-		"timestamp":    ts,
-		"execution_id": execID,
+	execID := uuid.NewString()
+	payload, err := security.BuildSignedCommandEnvelopeV2(secretKey, "", command, "", execID, params)
+	if err != nil {
+		return err
 	}
 
 	payloadBytes, err := json.Marshal(payload)

@@ -3,9 +3,6 @@ package api
 import (
 	"bufio"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -18,7 +15,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
+	"go_incident_analysis/SERVER/go_core/security"
 )
 
 var (
@@ -288,26 +287,15 @@ func queryLiveAgentDiagnostics(ip string) (map[string]interface{}, error) {
 
 	_ = conn.SetDeadline(time.Now().Add(1200 * time.Millisecond))
 
-	ts := time.Now().Unix()
-	execID := fmt.Sprintf("diag-%d", ts)
 	secretKey := agentHMACKey()
+	if len(secretKey) == 0 {
+		return nil, fmt.Errorf("agent command signing key is not configured")
+	}
 
-	paramsBytes, _ := json.Marshal(map[string]interface{}{})
-	paramsHashArr := sha256.Sum256(paramsBytes)
-	paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-
-	msgToSign := fmt.Sprintf("%s:%d:%s:%s", "DEEP_DIAGNOSTICS", ts, paramsHashHex, execID)
-
-	mac := hmac.New(sha256.New, secretKey)
-	mac.Write([]byte(msgToSign))
-	token := hex.EncodeToString(mac.Sum(nil))
-
-	payload := map[string]interface{}{
-		"command":      "DEEP_DIAGNOSTICS",
-		"params":       map[string]interface{}{},
-		"token":        token,
-		"timestamp":    ts,
-		"execution_id": execID,
+	execID := uuid.NewString()
+	payload, err := security.BuildSignedCommandEnvelopeV2(secretKey, "", "DEEP_DIAGNOSTICS", "", execID, map[string]interface{}{})
+	if err != nil {
+		return nil, err
 	}
 
 	payloadBytes, err := json.Marshal(payload)

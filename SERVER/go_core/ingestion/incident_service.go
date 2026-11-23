@@ -1,9 +1,6 @@
 package ingestion
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -14,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"go_incident_analysis/SERVER/go_core/database"
+	"go_incident_analysis/SERVER/go_core/security"
 	"go_incident_analysis/portal/dashboard/knowledge"
 )
 
@@ -274,34 +272,24 @@ func (s *IncidentService) TriggerIncidentWorkflow(pcName string, severity string
 		notifTitle := "⚠️ Perhatian - Insiden Sistem Terdeteksi"
 		notifMsg := fmt.Sprintf("Masalah: %s\n\nPanduan: Cek kabel LAN / restart adapter jaringan.\nSilakan buka OSI Support Chat untuk panduan lengkap.", causeIndo)
 
-		timestamp := time.Now().Unix()
-
-		// Generate HMAC token for SHOW_NOTIFICATION
-		mac1 := hmac.New(sha256.New, securityKey)
-		mac1.Write(fmt.Appendf(nil, "SHOW_NOTIFICATION:%d", timestamp))
-		tokenNotif := hex.EncodeToString(mac1.Sum(nil))
-
-		notifPayload := map[string]interface{}{
-			"command":   "SHOW_NOTIFICATION",
-			"params":    map[string]interface{}{"title": notifTitle, "message": notifMsg, "severity": severity, "server_ip": getServerIP()},
-			"timestamp": timestamp,
-			"token":     tokenNotif,
+		if len(securityKey) == 0 {
+			fmt.Printf("[INCIDENT WORKFLOW] SECURITY FATAL: securityKey unavailable, skipping agent dispatch for %s\n", pcName)
+			return
 		}
-		sendBypassCommandToAgent(clientIP, notifPayload)
+
+		// Generate canonical v2 HMAC envelope bound to protocol_version|agent_id|cmd|target|ts|execution_id|paramsHash
+		notifParams := map[string]interface{}{"title": notifTitle, "message": notifMsg, "severity": severity, "server_ip": getServerIP()}
+		notifPayload, err1 := security.BuildSignedCommandEnvelopeV2(securityKey, pcName, "SHOW_NOTIFICATION", "", uuid.NewString(), notifParams)
+		if err1 == nil {
+			sendBypassCommandToAgent(clientIP, notifPayload)
+		}
 		time.Sleep(1 * time.Second)
 
-		// Generate HMAC token for SHOW_CHAT
-		mac2 := hmac.New(sha256.New, securityKey)
-		mac2.Write(fmt.Appendf(nil, "SHOW_CHAT:%d", timestamp))
-		tokenChat := hex.EncodeToString(mac2.Sum(nil))
-
-		chatPayload := map[string]interface{}{
-			"command":   "SHOW_CHAT",
-			"params":    map[string]interface{}{"server_ip": getServerIP()},
-			"timestamp": timestamp,
-			"token":     tokenChat,
+		chatParams := map[string]interface{}{"server_ip": getServerIP()}
+		chatPayload, err2 := security.BuildSignedCommandEnvelopeV2(securityKey, pcName, "SHOW_CHAT", "", uuid.NewString(), chatParams)
+		if err2 == nil {
+			sendBypassCommandToAgent(clientIP, chatPayload)
 		}
-		sendBypassCommandToAgent(clientIP, chatPayload)
 		fmt.Printf("[INCIDENT WORKFLOW] SHOW_NOTIFICATION + SHOW_CHAT pushed to %s (%s)\n", pcName, clientIP)
 	}()
 

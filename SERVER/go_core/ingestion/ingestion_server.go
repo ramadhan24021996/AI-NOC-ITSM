@@ -18,8 +18,10 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -585,30 +587,31 @@ func handleTCPConnection(conn net.Conn) {
 		return
 	}
 
-	// Read standard TCP stream
-	var buf bytes.Buffer
-	if n > 0 {
-		buf.Write(peekBuf[:n])
-	}
-	tempBuf := make([]byte, 8192)
+	// Read a single JSON payload from the TCP stream in O(N) with a strict 1 MiB cap,
+	// without blocking until EOF on keep-alive clients or re-parsing per 8 KiB chunk.
+	const maxIngestionTCPPayloadBytes = 1 << 20
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-
-	// Loop until complete JSON block is read or timeout/closed
-	for {
-		var js map[string]interface{}
-		if json.Unmarshal(buf.Bytes(), &js) == nil {
-			break
+	combinedReader := io.MultiReader(bytes.NewReader(peekBuf[:n]), conn)
+	limitedReader := &io.LimitedReader{R: combinedReader, N: maxIngestionTCPPayloadBytes + 1}
+	var rawMsg json.RawMessage
+	decErr := json.NewDecoder(limitedReader).Decode(&rawMsg)
+	if limitedReader.N == 0 || len(rawMsg) > maxIngestionTCPPayloadBytes {
+		fmt.Printf(" [INGESTOR SECURITY] Rejected oversized TCP payload from %s (>%d bytes)\n", ipAddr, maxIngestionTCPPayloadBytes)
+		resp, _ := json.Marshal(map[string]interface{}{"status": "BAD_REQUEST", "message": "Payload exceeds maximum allowed size"})
+		_, _ = conn.Write(append(resp, '\n'))
+		conn.Close()
+		return
+	}
+	if decErr != nil {
+		if decErr != io.EOF {
+			resp, _ := json.Marshal(map[string]interface{}{"status": "BAD_REQUEST", "message": "Invalid JSON payload"})
+			_, _ = conn.Write(append(resp, '\n'))
 		}
-		readN, err := conn.Read(tempBuf)
-		if readN > 0 {
-			buf.Write(tempBuf[:readN])
-		}
-		if err != nil {
-			break
-		}
+		conn.Close()
+		return
 	}
 
-	text := strings.TrimSpace(buf.String())
+	text := strings.TrimSpace(string(rawMsg))
 	if text == "" {
 		conn.Close()
 		return
@@ -647,6 +650,16 @@ func processVerifyTask(conn net.Conn, text string, ipAddr string) {
 		}
 	}()
 
+	const maxVerifyPayloadBytes = 1 << 20
+	if len(text) > maxVerifyPayloadBytes {
+		fmt.Printf(" [INGESTOR SECURITY] Rejected oversized payload in verify worker from %s (%d bytes)\n", ipAddr, len(text))
+		routeToDLQ("OVERSIZED_PAYLOAD", "BAD_REQUEST: Payload exceeds maximum allowed size")
+		resp, _ := json.Marshal(map[string]interface{}{"status": "BAD_REQUEST", "message": "Payload exceeds maximum allowed size"})
+		_, _ = conn.Write(append(resp, '\n'))
+		conn.Close()
+		return
+	}
+
 	// Parse telemetry item
 	var item TelemetryItem
 	if err := json.Unmarshal([]byte(text), &item); err != nil {
@@ -670,7 +683,19 @@ func processVerifyTask(conn net.Conn, text string, ipAddr string) {
 		item.Type = "telemetry"
 	}
 
-	// Enforce Agent 05 version checks for ALL packets from non-auditor devices
+	// Reject direct command dispatch bypasses unconditionally on public ingestion port (case-insensitive).
+	reqType := strings.ToUpper(strings.TrimSpace(item.Type))
+	switch reqType {
+	case "EXECUTE_COMMAND", "EXECUTE_PROBE", "BYPASS_COMMAND", "RUN_COMMAND", "EXEC_SHELL":
+		fmt.Printf(" [INGESTOR SECURITY] Blocked unauthorized %s bypass attempt from %s (agent=%s)\n", reqType, ipAddr, item.Agent)
+		routeToDLQ(item, fmt.Sprintf("FORBIDDEN: %s is disabled on ingestion port", reqType))
+		resp, _ := json.Marshal(map[string]interface{}{"status": "FORBIDDEN", "message": "Command dispatch is disabled on ingestion port"})
+		_, _ = conn.Write(append(resp, '\n'))
+		conn.Close()
+		return
+	}
+
+	// Enforce Agent 05 version checks uniformly for ALL packets (zero identity-based bypasses)
 	if !isVersionAllowed(item) {
 		fmt.Printf(" [INGESTOR BLOCKED] Rejected telemetry/alert from %s — unsupported agent version (agent_version: %s, schema: %s)\n",
 			item.Agent, getAgentVersionString(item), item.SchemaVersion)
@@ -680,14 +705,16 @@ func processVerifyTask(conn net.Conn, text string, ipAddr string) {
 		return
 	}
 
-	// Route bypass commands directly to client PC agent listener on port 10000/10001
-	if item.Type == "EXECUTE_COMMAND" || item.Type == "EXECUTE_PROBE" {
-		handleBypassCommand(conn, item)
-		return
-	}
-
-	// Sync KB requests
-	if item.Type == "SYNC_KB" {
+	// Authenticated KB sync requires a valid agent HMAC signature (fail-closed before reading KB).
+	if reqType == "SYNC_KB" {
+		if !verifyToken(item.Agent, item.Timestamp, item.Token) {
+			fmt.Printf(" [INGESTOR AUTH] Unauthorized SYNC_KB request from %s (agent=%s)\n", ipAddr, item.Agent)
+			routeToDLQ(item, "UNAUTHORIZED: Invalid token signature for SYNC_KB")
+			resp, _ := json.Marshal(map[string]interface{}{"status": "UNAUTHORIZED"})
+			_, _ = conn.Write(append(resp, '\n'))
+			conn.Close()
+			return
+		}
 		kb := loadKBSync()
 		respBytes, _ := json.Marshal(kb)
 		_, _ = conn.Write(append(respBytes, '\n'))
@@ -705,19 +732,17 @@ func processVerifyTask(conn net.Conn, text string, ipAddr string) {
 		return
 	}
 
-	if item.Agent != "auditor_probe" {
-		if !verifyToken(item.Agent, item.Timestamp, item.Token) {
-			fmt.Printf(" [INGESTOR AUTH] Unauthorized request from %s: invalid signature\n", ipAddr)
-			routeToDLQ(item, "UNAUTHORIZED: Invalid token signature")
-			resp, _ := json.Marshal(map[string]interface{}{"status": "UNAUTHORIZED"})
-			_, _ = conn.Write(append(resp, '\n'))
-			conn.Close()
-			return
-		}
+	tokenValid := verifyToken(item.Agent, item.Timestamp, item.Token)
+	if !tokenValid {
+		fmt.Printf(" [INGESTOR AUTH] Unauthorized request from %s (agent=%s): invalid signature\n", ipAddr, item.Agent)
+		routeToDLQ(item, "UNAUTHORIZED: Invalid token signature")
+		resp, _ := json.Marshal(map[string]interface{}{"status": "UNAUTHORIZED"})
+		_, _ = conn.Write(append(resp, '\n'))
+		conn.Close()
+		return
 	}
 
 	// Phase 3 — Item 8: Telemetry Integrity Scoring + Enforcement Gate
-	tokenValid := item.Agent == "auditor_probe" || verifyToken(item.Agent, item.Timestamp, item.Token)
 	integrityScore := scoreTelemetryIntegrity(&item, tokenValid)
 
 	switch {
@@ -878,70 +903,6 @@ func processVerifyTask(conn net.Conn, text string, ipAddr string) {
 	}
 
 	routeAndPublish(item, loadLevel, isCritical, isNormal)
-}
-
-func handleBypassCommand(conn net.Conn, item TelemetryItem) {
-	targetAgent, _ := item.Metadata["target"].(string)
-	command, _ := item.Metadata["command"].(string)
-	params, _ := item.Metadata["params"].(map[string]interface{})
-
-	var agentIP string
-	row := database.DB.Raw("SELECT ip FROM devices WHERE name = ?", targetAgent).Row()
-	_ = row.Scan(&agentIP)
-	if agentIP == "" {
-		agentIP = "127.0.0.1"
-	}
-
-	var agentConn net.Conn
-	var lastErr error
-	connected := false
-
-	for _, port := range []int{10000, 10001} {
-		agentConn, lastErr = net.DialTimeout("tcp", fmt.Sprintf("%s:%d", agentIP, port), 3*time.Second)
-		if err := lastErr; err == nil {
-			connected = true
-			break
-		}
-	}
-
-	if !connected {
-		resp, _ := json.Marshal(map[string]interface{}{
-			"status":  "FAILED",
-			"message": fmt.Sprintf("Error connecting to agent '%s' at %s: %v", targetAgent, agentIP, lastErr),
-		})
-		_, _ = conn.Write(append(resp, '\n'))
-		conn.Close()
-		return
-	}
-	defer agentConn.Close()
-
-	_ = agentConn.SetDeadline(time.Now().Add(15 * time.Second))
-
-	now := time.Now().Unix()
-	msgToSign := fmt.Sprintf("%s:%d", command, now)
-	mac := hmac.New(sha256.New, securityKey)
-	mac.Write([]byte(msgToSign))
-	token := hex.EncodeToString(mac.Sum(nil))
-
-	payload := map[string]interface{}{
-		"command":   command,
-		"params":    params,
-		"master":    "INGESTION_SERVER",
-		"timestamp": now,
-		"token":     token,
-	}
-	payloadBytes, _ := json.Marshal(payload)
-	_, _ = agentConn.Write(append(payloadBytes, '\n'))
-
-	var respBuf bytes.Buffer
-	_, _ = io.Copy(&respBuf, agentConn)
-
-	respBytes, _ := json.Marshal(map[string]interface{}{
-		"status":  "SUCCESS",
-		"message": respBuf.String(),
-	})
-	_, _ = conn.Write(append(respBytes, '\n'))
-	conn.Close()
 }
 
 func handleUSBHardwareAlert(item TelemetryItem) {
@@ -1441,7 +1402,7 @@ func processEventItem(item TelemetryItem) {
 		// ALWAYS ensure device is in fleet_devices, independent of the devices table check.
 		// This prevents FK violations when pc_name is missing from fleet_devices
 		// (e.g. after a manual delete via dashboard).
-		if item.Agent != "auditor_probe" {
+		{
 			var rustdeskID string
 			var rustdeskRunning bool
 			var anydeskID string
@@ -1496,7 +1457,7 @@ func processEventItem(item TelemetryItem) {
 	status := deviceStatusCache[item.Agent]
 	deviceStatusCacheMu.RUnlock()
 
-	if item.Agent != "auditor_probe" && status != "ONLINE" {
+	if status != "ONLINE" {
 		database.DB.Exec("UPDATE devices SET status = 'ONLINE' WHERE name = ? AND status != 'ONLINE'", item.Agent)
 		deviceStatusCacheMu.Lock()
 		deviceStatusCache[item.Agent] = "ONLINE"
@@ -1505,7 +1466,7 @@ func processEventItem(item TelemetryItem) {
 	}
 
 	// Auto-update fleet_devices: dedicated scalar columns + full hardware_info JSONB
-	if item.Agent != "auditor_probe" {
+	{
 		var rustdeskID string
 		var rustdeskRunning bool
 		var anydeskID string
@@ -1668,14 +1629,18 @@ func checkRateLimit(ip string) bool {
 }
 
 func verifyToken(agent, timestamp, token string) bool {
-	if agent == "" || timestamp == "" || token == "" {
+	if len(securityKey) == 0 {
+		return false
+	}
+	if strings.TrimSpace(agent) == "" || strings.TrimSpace(timestamp) == "" || strings.TrimSpace(token) == "" {
 		return false
 	}
 
 	var msgTime float64
 	var err error
 	if strings.Contains(timestamp, "T") {
-		t, err := time.Parse(time.RFC3339, timestamp)
+		var t time.Time
+		t, err = time.Parse(time.RFC3339, timestamp)
 		if err == nil {
 			msgTime = float64(t.Unix())
 		}
@@ -1683,7 +1648,7 @@ func verifyToken(agent, timestamp, token string) bool {
 		msgTime, err = strconv.ParseFloat(timestamp, 64)
 	}
 
-	if err != nil {
+	if err != nil || math.IsNaN(msgTime) || math.IsInf(msgTime, 0) || msgTime <= 0 {
 		return false
 	}
 
@@ -1702,6 +1667,121 @@ func verifyToken(agent, timestamp, token string) bool {
 
 	// [K-01] Literal fallback key removed — only the runtime securityKey is valid.
 	return subtle.ConstantTimeCompare([]byte(expectedHex), []byte(token)) == 1
+}
+
+var validChatClientIDRe = regexp.MustCompile(`^[A-Za-z0-9._:@-]{1,128}$`)
+var validChatUploadPathRe = regexp.MustCompile(`^uploads/chat/[A-Za-z0-9._-]+$`)
+
+func verifyIngestionBearerAuth(r *http.Request) bool {
+	if len(securityKey) == 0 {
+		return false
+	}
+	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	if authHeader == "" {
+		return false
+	}
+	expectedToken := []byte("Bearer " + string(securityKey))
+	return hmac.Equal(expectedToken, []byte(authHeader))
+}
+
+func requireIngestionBearerAuth(w http.ResponseWriter, r *http.Request) bool {
+	if !verifyIngestionBearerAuth(r) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"Unauthorized","message":"Valid Authorization Bearer token required"}`))
+		return false
+	}
+	return true
+}
+
+func verifyIngestionWSAuth(r *http.Request) bool {
+	if verifyIngestionBearerAuth(r) {
+		return true
+	}
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
+	ts := strings.TrimSpace(r.URL.Query().Get("timestamp"))
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	return verifyToken(clientID, ts, token)
+}
+
+func isAllowedAgentOrigin(r *http.Request) (string, bool) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	allowedOrigin := strings.TrimSpace(os.Getenv("AGENT_ALLOWED_ORIGIN"))
+	if origin == "" {
+		// Native non-browser agent/service clients do not send an Origin header.
+		return "", true
+	}
+	if allowedOrigin != "" && origin == allowedOrigin {
+		return origin, true
+	}
+	if parsed, err := url.Parse(origin); err == nil && parsed.Host != "" && parsed.Host == r.Host {
+		return origin, true
+	}
+	return "", false
+}
+
+func setAgentCORSHeaders(w http.ResponseWriter, r *http.Request, methods string) bool {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	allowedOrigin, ok := isAllowedAgentOrigin(r)
+	if origin != "" {
+		if !ok {
+			return false
+		}
+		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+		w.Header().Set("Vary", "Origin")
+	}
+	w.Header().Set("Access-Control-Allow-Methods", methods)
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	return true
+}
+
+func isValidChatClientID(clientID string) bool {
+	return validChatClientIDRe.MatchString(clientID)
+}
+
+func sanitizeChatAttachmentPath(rawPath string) (string, bool) {
+	cleaned := strings.TrimSpace(strings.ReplaceAll(rawPath, "\\", "/"))
+	cleaned = strings.TrimPrefix(cleaned, "./")
+	cleaned = strings.TrimPrefix(cleaned, "/")
+	cleaned = filepath.ToSlash(filepath.Clean(cleaned))
+	if !validChatUploadPathRe.MatchString(cleaned) || strings.Contains(cleaned, "..") {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func resolveSafeUploadFile(uploadDirRoot, relPath string) (string, bool) {
+	cleanRel := filepath.Clean(strings.TrimPrefix(relPath, "/"))
+	if cleanRel == "." || cleanRel == "" || strings.HasPrefix(cleanRel, "..") || strings.Contains(cleanRel, "..") {
+		return "", false
+	}
+	absRoot, err := filepath.Abs(uploadDirRoot)
+	if err != nil {
+		return "", false
+	}
+	fullPath := filepath.Join(absRoot, cleanRel)
+	absTarget, err := filepath.Abs(fullPath)
+	if err != nil {
+		return "", false
+	}
+	if absTarget != absRoot && !strings.HasPrefix(absTarget, absRoot+string(filepath.Separator)) {
+		return "", false
+	}
+	return absTarget, true
+}
+
+func getRelayHMACSecret() ([]byte, bool) {
+	if envSecret := strings.TrimSpace(os.Getenv("HMAC_SECRET")); envSecret != "" {
+		return []byte(envSecret), true
+	}
+	if envSecret := strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")); envSecret != "" {
+		return []byte(envSecret), true
+	}
+	if len(securityKey) > 0 {
+		return securityKey, true
+	}
+	return nil, false
 }
 
 func checkAndSetIdempotency(item *TelemetryItem) bool {
@@ -1750,7 +1830,18 @@ func checkAndSetIdempotency(item *TelemetryItem) bool {
 }
 
 func validateTelemetrySchema(item TelemetryItem) bool {
-	if item.Agent == "" || item.Status == "" || item.Timestamp == "" || item.Token == "" {
+	agent := strings.TrimSpace(item.Agent)
+	status := strings.TrimSpace(item.Status)
+	ts := strings.TrimSpace(item.Timestamp)
+	tok := strings.TrimSpace(item.Token)
+	if agent == "" || status == "" || ts == "" || tok == "" {
+		return false
+	}
+	if !validChatClientIDRe.MatchString(agent) || strings.Contains(agent, "*") {
+		return false
+	}
+	switch strings.ToUpper(strings.TrimSpace(item.Type)) {
+	case "EXECUTE_COMMAND", "EXECUTE_PROBE", "BYPASS_COMMAND", "RUN_COMMAND", "EXEC_SHELL":
 		return false
 	}
 	return true
@@ -2431,15 +2522,19 @@ func serveHTTPDispatcher() {
 	mux.HandleFunc("/issues", handleHTTPTelemetryEvent)
 	mux.HandleFunc("/api/issues", handleHTTPTelemetryEvent)
 
-	// TASK 11: Watchdog Failed Endpoint
+	// TASK 11: Watchdog Failed Endpoint (authenticated + body-bounded)
 	mux.HandleFunc("/watchdog/failed", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		if !requireIngestionBearerAuth(w, r) {
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var payload map[string]interface{}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
 			return
 		}
 
@@ -2459,8 +2554,9 @@ func serveHTTPDispatcher() {
 			pubBytes, _ := json.Marshal(pubPayload)
 			_ = redisClient.Publish(context.Background(), "telemetry_channel", string(pubBytes)).Err()
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"published"}`))
+		_, _ = w.Write([]byte(`{"status":"published"}`))
 	})
 	mux.HandleFunc("/browser-events", handleHTTPTelemetryEvent)
 
@@ -2472,12 +2568,12 @@ func serveHTTPDispatcher() {
 	mux.HandleFunc("/api/chat/diagnostics", handleDiagnostics)
 	mux.HandleFunc("/api/chat/send", handleChatSend)
 
-	// Serve static uploads directory for chat attachments
+	// Serve protected uploads directory for chat attachments (auth required, directory listing disabled)
 	uploadDirRoot := "/app/uploads"
 	if runtime.GOOS == "windows" {
 		uploadDirRoot = filepath.Join(".", "uploads")
 	}
-	mux.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir(uploadDirRoot))))
+	mux.HandleFunc("/uploads/", handleProtectedUploads(uploadDirRoot))
 
 	mux.HandleFunc("/api/agent_version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -2832,12 +2928,14 @@ func routeToDLQ(item interface{}, reason string) {
 		payloadJSON = map[string]string{"raw_payload": rawText}
 	}
 
-	payloadBytes, _ := json.Marshal(payloadJSON)
-	err = database.DB.Exec("INSERT INTO dlq_hybrid (payload, reason) VALUES (?, ?)", string(payloadBytes), reason).Error
-	if err != nil {
-		fmt.Printf(" [INGESTOR DLQ ERROR] Failed to write to Postgres DLQ: %v\n", err)
-	} else {
-		fmt.Println(" [INGESTOR DLQ] Saved to Postgres DLQ (Hybrid)")
+	if database.DB != nil {
+		payloadBytes, _ := json.Marshal(payloadJSON)
+		err = database.DB.Exec("INSERT INTO dlq_hybrid (payload, reason) VALUES (?, ?)", string(payloadBytes), reason).Error
+		if err != nil {
+			fmt.Printf(" [INGESTOR DLQ ERROR] Failed to write to Postgres DLQ: %v\n", err)
+		} else {
+			fmt.Println(" [INGESTOR DLQ] Saved to Postgres DLQ (Hybrid)")
+		}
 	}
 }
 
@@ -2885,10 +2983,6 @@ func checkLoadSheddingLevel() int {
 }
 
 func isVersionAllowed(item TelemetryItem) bool {
-	if item.Agent == "auditor_probe" {
-		return true
-	}
-
 	agentVersion := ""
 	if item.Data != nil {
 		if av, ok := item.Data["agent_version"].(string); ok {
@@ -2928,7 +3022,7 @@ func getAgentVersionString(item TelemetryItem) string {
 }
 
 func ensureDeviceRegistered(item TelemetryItem) {
-	if item.Agent == "" || item.Agent == "auditor_probe" {
+	if item.Agent == "" {
 		return
 	}
 
@@ -3304,7 +3398,7 @@ func handleHTTPTelemetryEvent(w http.ResponseWriter, r *http.Request) {
 
 	// Enrich fleet_devices columns with hardware info parsed from HTTP telemetry payload
 	var item TelemetryItem
-	if err := json.Unmarshal(body, &item); err == nil && item.Agent != "" && item.Agent != "auditor_probe" {
+	if err := json.Unmarshal(body, &item); err == nil && item.Agent != "" {
 		var rustdeskID string
 		var rustdeskRunning bool
 		var anydeskID string
@@ -3497,11 +3591,85 @@ func handleHTTPTelemetryEvent(w http.ResponseWriter, r *http.Request) {
 
 // --- CHAT SYSTEM IMPLEMENTATION ---
 
+func handleProtectedUploads(uploadDirRoot string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !requireIngestionBearerAuth(w, r) {
+			return
+		}
+		relPath := strings.TrimPrefix(r.URL.Path, "/uploads/")
+		if relPath == "" || strings.HasSuffix(r.URL.Path, "/") {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		absTarget, ok := resolveSafeUploadFile(uploadDirRoot, relPath)
+		if !ok {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		// Prevent symlink escapes outside uploadDirRoot
+		absRoot, rootErr := filepath.Abs(uploadDirRoot)
+		if rootErr != nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		if evalRoot, errR := filepath.EvalSymlinks(absRoot); errR == nil {
+			absRoot = evalRoot
+		}
+		evalTarget, errT := filepath.EvalSymlinks(absTarget)
+		if errT != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if evalTarget != absRoot && !strings.HasPrefix(evalTarget, absRoot+string(filepath.Separator)) {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		info, err := os.Stat(evalTarget)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		if info.IsDir() {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		http.ServeFile(w, r, evalTarget)
+	}
+}
+
+func isIncidentOwnedByClient(clientID, pcName string, incidentID uint) bool {
+	if incidentID == 0 || database.DB == nil {
+		return false
+	}
+	var matchCount int64
+	if pcName != "" {
+		database.DB.Raw(`
+			SELECT COUNT(*) FROM fleet_incidents
+			WHERE incident_id = ? AND (pc_name = ? OR pc_name = ?)
+		`, incidentID, pcName, clientID).Scan(&matchCount)
+	} else {
+		database.DB.Raw(`
+			SELECT COUNT(*) FROM fleet_incidents
+			WHERE incident_id = ? AND (
+				pc_name = ? OR pc_name IN (SELECT pc_name FROM chat_sessions WHERE client_id = ?)
+			)
+		`, incidentID, clientID, clientID).Scan(&matchCount)
+	}
+	return matchCount > 0
+}
+
 var chatUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
 	CheckOrigin: func(r *http.Request) bool {
-		return true // Allow all origins
+		_, ok := isAllowedAgentOrigin(r)
+		return ok
 	},
 }
 
@@ -3677,10 +3845,15 @@ func StartChatRedisSubscriber() {
 }
 
 func handleClientWebSocket(w http.ResponseWriter, r *http.Request) {
-	clientID := r.URL.Query().Get("client_id")
-	pcName := r.URL.Query().Get("pc_name")
-	if clientID == "" {
-		http.Error(w, "client_id is required", http.StatusBadRequest)
+	if !verifyIngestionWSAuth(r) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
+	pcName := strings.TrimSpace(r.URL.Query().Get("pc_name"))
+	if !isValidChatClientID(clientID) {
+		http.Error(w, "valid client_id is required", http.StatusBadRequest)
 		return
 	}
 
@@ -3758,28 +3931,44 @@ func handleClientWebSocket(w http.ResponseWriter, r *http.Request) {
 		case "resolve_incident":
 			if dataMap, ok := event.Data.(map[string]interface{}); ok {
 				var incidentID uint
-				if idVal, ok := dataMap["incident_id"].(float64); ok {
+				if idVal, ok := dataMap["incident_id"].(float64); ok && idVal > 0 {
 					incidentID = uint(idVal)
 				}
-				_ = DefaultIncidentService.ResolveIncident(clientID, incidentID)
+				if isIncidentOwnedByClient(clientID, pcName, incidentID) {
+					_ = DefaultIncidentService.ResolveIncident(clientID, incidentID)
+				} else {
+					fmt.Printf(" [CHAT SECURITY] Blocked unauthorized resolve_incident %d from client=%s\n", incidentID, clientID)
+				}
 			}
 		case "escalate_incident":
 			if dataMap, ok := event.Data.(map[string]interface{}); ok {
 				var incidentID uint
-				if idVal, ok := dataMap["incident_id"].(float64); ok {
+				if idVal, ok := dataMap["incident_id"].(float64); ok && idVal > 0 {
 					incidentID = uint(idVal)
 				}
-				_ = DefaultIncidentService.EscalateIncident(clientID, incidentID)
+				if isIncidentOwnedByClient(clientID, pcName, incidentID) {
+					_ = DefaultIncidentService.EscalateIncident(clientID, incidentID)
+				} else {
+					fmt.Printf(" [CHAT SECURITY] Blocked unauthorized escalate_incident %d from client=%s\n", incidentID, clientID)
+				}
 			}
 		case "screenshot_upload":
 			if dataMap, ok := event.Data.(map[string]interface{}); ok {
-				path, _ := dataMap["attachment_path"].(string)
-				RegisterScreenshotCallback(clientID, path)
+				rawPath, _ := dataMap["attachment_path"].(string)
+				if safePath, ok := sanitizeChatAttachmentPath(rawPath); ok {
+					RegisterScreenshotCallback(clientID, safePath)
+				}
 			}
 		case "message":
 			if dataMap, ok := event.Data.(map[string]interface{}); ok {
 				text, _ := dataMap["message"].(string)
-				attachment, _ := dataMap["attachment_path"].(string)
+				rawAttach, _ := dataMap["attachment_path"].(string)
+				attachment := ""
+				if rawAttach != "" {
+					if safePath, ok := sanitizeChatAttachmentPath(rawAttach); ok {
+						attachment = safePath
+					}
+				}
 
 				msg := database.ChatMessage{
 					ClientID:       clientID,
@@ -3913,16 +4102,10 @@ func runAIDiagnosticAnalysis(pcName string, report map[string]interface{}) strin
 }
 
 func handleFileUpload(w http.ResponseWriter, r *http.Request) {
-	allowedOrigin := os.Getenv("AGENT_ALLOWED_ORIGIN")
-	if allowedOrigin == "" {
-		allowedOrigin = "null"
+	if !setAgentCORSHeaders(w, r, "POST, OPTIONS") {
+		http.Error(w, "Forbidden origin", http.StatusForbidden)
+		return
 	}
-	origin := r.Header.Get("Origin")
-	if origin == allowedOrigin || origin == "" {
-		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
-	}
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -3933,6 +4116,11 @@ func handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !requireIngestionBearerAuth(w, r) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	_ = r.ParseMultipartForm(15 << 20)
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -4041,16 +4229,10 @@ func saveRawFile(src io.Reader, dest string) error {
 }
 
 func handleChatSend(w http.ResponseWriter, r *http.Request) {
-	allowedOrigin := os.Getenv("AGENT_ALLOWED_ORIGIN")
-	if allowedOrigin == "" {
-		allowedOrigin = "null"
+	if !setAgentCORSHeaders(w, r, "POST, OPTIONS") {
+		http.Error(w, "Forbidden origin", http.StatusForbidden)
+		return
 	}
-	origin := r.Header.Get("Origin")
-	if origin == allowedOrigin || origin == "" {
-		w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
-	}
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusOK)
 		return
@@ -4061,6 +4243,11 @@ func handleChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !requireIngestionBearerAuth(w, r) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req struct {
 		ClientID       string `json:"client_id"`
 		Sender         string `json:"sender"`
@@ -4069,13 +4256,27 @@ func handleChatSend(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
 		return
 	}
 
-	if req.ClientID == "" || req.Sender == "" {
-		http.Error(w, "client_id and sender are required", http.StatusBadRequest)
+	req.ClientID = strings.TrimSpace(req.ClientID)
+	req.Sender = strings.ToUpper(strings.TrimSpace(req.Sender))
+	if !isValidChatClientID(req.ClientID) || req.Sender == "" {
+		http.Error(w, "valid client_id and sender are required", http.StatusBadRequest)
 		return
+	}
+	if req.Sender != "CLIENT" && req.Sender != "OPERATOR" && req.Sender != "SYSTEM" {
+		http.Error(w, "invalid sender role", http.StatusBadRequest)
+		return
+	}
+	if req.AttachmentPath != "" {
+		safeAttach, ok := sanitizeChatAttachmentPath(req.AttachmentPath)
+		if !ok {
+			http.Error(w, "invalid attachment_path", http.StatusBadRequest)
+			return
+		}
+		req.AttachmentPath = safeAttach
 	}
 
 	msg := database.ChatMessage{
@@ -4132,9 +4333,12 @@ func handleChatSend(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleChatHistory(w http.ResponseWriter, r *http.Request) {
-	clientID := r.URL.Query().Get("client_id")
-	if clientID == "" {
-		http.Error(w, "client_id is required", http.StatusBadRequest)
+	if !requireIngestionBearerAuth(w, r) {
+		return
+	}
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
+	if !isValidChatClientID(clientID) {
+		http.Error(w, "valid client_id is required", http.StatusBadRequest)
 		return
 	}
 
@@ -4146,10 +4350,13 @@ func handleChatHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleChatSearch(w http.ResponseWriter, r *http.Request) {
-	clientID := r.URL.Query().Get("client_id")
+	if !requireIngestionBearerAuth(w, r) {
+		return
+	}
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
 	query := r.URL.Query().Get("query")
-	if clientID == "" || query == "" {
-		http.Error(w, "client_id and query are required", http.StatusBadRequest)
+	if !isValidChatClientID(clientID) || query == "" || len(query) > 256 {
+		http.Error(w, "valid client_id and query are required", http.StatusBadRequest)
 		return
 	}
 
@@ -4161,10 +4368,13 @@ func handleChatSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleChatPoll(w http.ResponseWriter, r *http.Request) {
-	clientID := r.URL.Query().Get("client_id")
+	if !requireIngestionBearerAuth(w, r) {
+		return
+	}
+	clientID := strings.TrimSpace(r.URL.Query().Get("client_id"))
 	lastIDStr := r.URL.Query().Get("last_id")
-	if clientID == "" {
-		http.Error(w, "client_id is required", http.StatusBadRequest)
+	if !isValidChatClientID(clientID) {
+		http.Error(w, "valid client_id is required", http.StatusBadRequest)
 		return
 	}
 
@@ -4185,7 +4395,11 @@ func handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if !requireIngestionBearerAuth(w, r) {
+		return
+	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req struct {
 		ClientID string                 `json:"client_id"`
 		PCName   string                 `json:"pc_name"`
@@ -4193,7 +4407,12 @@ func handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, "Invalid JSON payload", http.StatusBadRequest)
+		return
+	}
+	req.ClientID = strings.TrimSpace(req.ClientID)
+	if !isValidChatClientID(req.ClientID) {
+		http.Error(w, "valid client_id is required", http.StatusBadRequest)
 		return
 	}
 
@@ -4216,19 +4435,28 @@ func sendTelegramChatAlert(pcName, clientID string, msg database.ChatMessage) {
 
 	var photoB64 string
 	if msg.AttachmentPath != "" {
-		ext := strings.ToLower(filepath.Ext(msg.AttachmentPath))
-		if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".bmp" {
-			absPath := msg.AttachmentPath
-			if !os.IsPathSeparator(msg.AttachmentPath[0]) {
-				absPath = "./" + msg.AttachmentPath
+		if safeRel, ok := sanitizeChatAttachmentPath(msg.AttachmentPath); ok {
+			ext := strings.ToLower(filepath.Ext(safeRel))
+			if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".bmp" {
+				imgData, err := os.ReadFile("./" + safeRel)
+				if err != nil {
+					imgData, err = os.ReadFile("/app/" + safeRel)
+				}
+				if err == nil {
+					photoB64 = base64.StdEncoding.EncodeToString(imgData)
+				} else {
+					fmt.Printf("[TELEGRAM CHAT ERROR] Failed to read attachment image %s: %v\n", safeRel, err)
+				}
 			}
-			imgData, err := os.ReadFile(absPath)
-			if err == nil {
-				photoB64 = base64.StdEncoding.EncodeToString(imgData)
-			} else {
-				fmt.Printf("[TELEGRAM CHAT ERROR] Failed to read attachment image %s: %v\n", absPath, err)
-			}
+		} else {
+			fmt.Printf("[TELEGRAM CHAT SECURITY] Blocked unsafe attachment path: %s\n", msg.AttachmentPath)
 		}
+	}
+
+	secret, ok := getRelayHMACSecret()
+	if !ok {
+		fmt.Println("[TELEGRAM CHAT SECURITY] Relay HMAC secret unavailable; aborting Telegram alert.")
+		return
 	}
 
 	payload := map[string]interface{}{
@@ -4241,11 +4469,6 @@ func sendTelegramChatAlert(pcName, clientID string, msg database.ChatMessage) {
 
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	msgToSign := append([]byte(ts), payloadBytes...)
-
-	secret := []byte("EnterpriseSecureRelay2026_HMAC_KEY_123")
-	if envSecret := os.Getenv("HMAC_SECRET"); envSecret != "" {
-		secret = []byte(envSecret)
-	}
 
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(msgToSign)

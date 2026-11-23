@@ -38,13 +38,16 @@ const (
 // ── Structs ────────────────────────────────────────────────────────────────
 
 type CommandPayload struct {
-	Command       string                 `json:"command"`
-	Params        map[string]interface{} `json:"params"`
-	Timestamp     int64                  `json:"timestamp,omitempty"`
-	Token         string                 `json:"token,omitempty"`
-	ExecutionID   string                 `json:"execution_id,omitempty"`
-	CorrelationID string                 `json:"correlation_id,omitempty"`
-	KeyVersion    int                    `json:"key_version,omitempty"`
+	ProtocolVersion string                 `json:"protocol_version,omitempty"`
+	Command         string                 `json:"command"`
+	Params          map[string]interface{} `json:"params"`
+	AgentID         string                 `json:"agent_id,omitempty"`
+	Target          string                 `json:"target,omitempty"`
+	Timestamp       int64                  `json:"timestamp,omitempty"`
+	Token           string                 `json:"token,omitempty"`
+	ExecutionID     string                 `json:"execution_id,omitempty"`
+	CorrelationID   string                 `json:"correlation_id,omitempty"`
+	KeyVersion      int                    `json:"key_version,omitempty"`
 }
 
 type TelemetryPayload struct {
@@ -253,6 +256,14 @@ func loadSecurityKey() {
 
 func saveDurableIdempotencyEntry(execID string, resp map[string]interface{}) {
 	idempotencyCacheMu.Lock()
+	if len(idempotencyCache) >= maxReplayEntries {
+		for k := range idempotencyCache {
+			delete(idempotencyCache, k)
+			if len(idempotencyCache) < maxReplayEntries {
+				break
+			}
+		}
+	}
 	idempotencyCache[execID] = resp
 	idempotencyCacheMu.Unlock()
 }
@@ -1227,18 +1238,20 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		}
 	}
 
-	// P2 - STATE SNAPSHOT & ROLLBACK ENGINE
+	// P2 - STATE SNAPSHOT & ROLLBACK ENGINE (stored in protected cacheDir with 0600, never /tmp)
+	snapshotPath := filepath.Join(cacheDir, "state.bak")
 	isDangerousCommand := (cmd == "FLUSH_DNS" || cmd == "RESTART_NATS")
 	if isDangerousCommand {
-		fmt.Println("[AGENT P2-SNAPSHOT] Creating pre-execution state snapshot to /tmp/state.bak...")
+		fmt.Printf("[AGENT P2-SNAPSHOT] Creating pre-execution state snapshot to %s...\n", snapshotPath)
+		_ = os.MkdirAll(cacheDir, 0700)
 		snapshotData := fmt.Sprintf("CMD:%s\nTIMESTAMP:%d\nSTATE_HASH:%s", cmd, time.Now().Unix(), getStateFingerprint())
-		_ = os.WriteFile("/tmp/state.bak", []byte(snapshotData), 0644)
+		_ = os.WriteFile(snapshotPath, []byte(snapshotData), 0600)
 	}
 
 	switch cmd {
-	case "ROLLBACK_STATE":
-		if _, err := os.Stat("/tmp/state.bak"); err == nil {
-			data, _ := os.ReadFile("/tmp/state.bak")
+	case "ROLLBACK_STATE", "ROLLBACK":
+		if _, err := os.Stat(snapshotPath); err == nil {
+			data, _ := os.ReadFile(snapshotPath)
 			return map[string]interface{}{
 				"status":  "success",
 				"message": fmt.Sprintf("[ROLLBACK ENGINE] Successfully reverted to snapshot:\n%s", string(data)),
@@ -1337,16 +1350,25 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 				}
 			}
 
-			// Sprint T: Replace {target} placeholder for dynamic diagnostic commands
+			// Sprint T: Replace {target} placeholder for dynamic diagnostic/service commands after strict validation
 			var finalArgs []string
 			targetVal, _ := params["target"].(string)
+			targetVal = strings.TrimSpace(targetVal)
 			for _, arg := range capDef.Args {
 				if strings.Contains(arg, "{target}") {
-					if targetVal != "" {
-						arg = strings.ReplaceAll(arg, "{target}", targetVal)
-					} else {
+					if targetVal == "" {
 						return map[string]interface{}{"status": "error", "message": "Missing required 'target' parameter for this command."}
 					}
+					if cmd == "SERVICE_RESTART" || cmd == "RESTART_SERVICE" {
+						if !isAllowedLinuxServiceName(targetVal) {
+							return map[string]interface{}{"status": "error", "message": fmt.Sprintf("ACTION_BLOCKED: Service '%s' is not in the allowed Linux service restart list.", targetVal)}
+						}
+					} else {
+						if !isValidNetworkTarget(targetVal) {
+							return map[string]interface{}{"status": "error", "message": fmt.Sprintf("INVALID_TARGET: Diagnostic target '%s' failed security validation.", targetVal)}
+						}
+					}
+					arg = strings.ReplaceAll(arg, "{target}", targetVal)
 				}
 				finalArgs = append(finalArgs, arg)
 			}
@@ -1535,7 +1557,13 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 	case "SHOW_CHAT":
 		serverIPForChat := masterIP
 		if overrideIP, ok := params["server_ip"].(string); ok && overrideIP != "" {
-			serverIPForChat = overrideIP
+			if !isAllowedServerHost(overrideIP) {
+				return map[string]interface{}{"status": "error", "message": "Invalid server_ip parameter"}
+			}
+			serverIPForChat = strings.TrimSpace(overrideIP)
+		}
+		if !isAllowedServerHost(serverIPForChat) {
+			serverIPForChat = "127.0.0.1"
 		}
 		go func() {
 			chatURL := fmt.Sprintf("http://%s/?mode=chat#live-chat", serverIPForChat)
@@ -1590,13 +1618,21 @@ func startCommandServer() {
 	}
 }
 
+var commandExecutor = executeAgentCommand
+
 func handleCommandConnection(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 
-	reader := bufio.NewReader(conn)
+	limited := io.LimitReader(conn, maxCommandPayloadBytes+1)
+	reader := bufio.NewReader(limited)
 	data, err := reader.ReadBytes('\n')
 	if err != nil && err != io.EOF {
+		return
+	}
+	if len(data) > maxCommandPayloadBytes {
+		resp, _ := json.Marshal(map[string]interface{}{"status": "error", "message": "Payload exceeds maximum allowed size"})
+		_, _ = conn.Write(append(resp, '\n'))
 		return
 	}
 
@@ -1607,61 +1643,41 @@ func handleCommandConnection(conn net.Conn) {
 		return
 	}
 
-	// Idempotency check
-	if payload.ExecutionID != "" {
-		idempotencyCacheMu.RLock()
-		cachedResp, exists := idempotencyCache[payload.ExecutionID]
-		idempotencyCacheMu.RUnlock()
-		if exists {
-			fmt.Printf("[AGENT IDEMPOTENCY] Duplicate execution_id=%s — cache hit\n", payload.ExecutionID)
-			respBytes, _ := json.Marshal(cachedResp)
-			_, _ = conn.Write(append(respBytes, '\n'))
-			return
-		}
-	}
-
-	// HMAC verification — identical to Windows agent (modern + legacy)
-	paramsBytes, _ := json.Marshal(payload.Params)
-	paramsHashArr := sha256.Sum256(paramsBytes)
-	paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-	execID := payload.ExecutionID
-	verified := false
-
-	for _, key := range [][]byte{securityKey} { // [K-02] no fallback key
-		msg := fmt.Sprintf("%s:%d:%s:%s", payload.Command, payload.Timestamp, paramsHashHex, execID)
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte(msg))
-		if hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(payload.Token)) {
-			verified = true
-			break
-		}
-	}
-	if !verified {
-		for _, key := range [][]byte{securityKey} { // [K-02] no fallback key
-			msg := fmt.Sprintf("%s:%d", payload.Command, payload.Timestamp)
-			mac := hmac.New(sha256.New, key)
-			mac.Write([]byte(msg))
-			if hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(payload.Token)) {
-				verified = true
-				break
-			}
-		}
-	}
-
-	// Allow local connections without token (same as Windows)
-	remoteIP, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-	isLocal := remoteIP == "127.0.0.1" || remoteIP == "::1"
-	if !isLocal && !verified {
+	// 1. Enforce strict canonical v2 cryptographic HMAC verification FIRST for ALL connections (no loopback bypass, no legacy fallback)
+	if ok, errMsg := verifyCommandHMAC(securityKey, payload); !ok {
 		resp, _ := json.Marshal(map[string]interface{}{
 			"status":  "error",
-			"message": "Unauthorized remote execution: invalid HMAC signature token",
+			"message": errMsg,
 		})
 		_, _ = conn.Write(append(resp, '\n'))
 		return
 	}
 
+	// 2. Enforce agent identity binding and target consistency
+	if ok, errMsg := validateCommandEnvelope(payload, agentName); !ok {
+		resp, _ := json.Marshal(map[string]interface{}{
+			"status":  "error",
+			"message": errMsg,
+		})
+		_, _ = conn.Write(append(resp, '\n'))
+		return
+	}
+
+	// 3. Atomic bounded + persistent replay protection (rejects duplicate & concurrent in-flight execution_id)
+	if ok, errMsg := tryAcquireExecutionSlot(payload.ExecutionID); !ok {
+		resp, _ := json.Marshal(map[string]interface{}{
+			"status":  "error",
+			"message": errMsg,
+		})
+		_, _ = conn.Write(append(resp, '\n'))
+		return
+	}
+	defer func() {
+		_ = completeExecutionSlot(payload.ExecutionID)
+	}()
+
 	preHash := getStateFingerprint()
-	response := executeAgentCommand(payload.Command, payload.Params)
+	response := commandExecutor(payload.Command, payload.Params)
 	postHash := getStateFingerprint()
 
 	if payload.ExecutionID != "" {
@@ -1796,13 +1812,14 @@ func main() {
 	fmt.Println("  Build: 05_SIAP_DISTRIBUSI")
 	fmt.Println("================================================")
 
-	_ = os.MkdirAll(companyDir, 0755)
-	_ = os.MkdirAll(cacheDir, 0755)
+	_ = os.MkdirAll(companyDir, 0700)
+	_ = os.MkdirAll(cacheDir, 0700)
 
 	loadOrCreateUUID()
 	loadServerIP()
 	resolveAgentName()
 	loadSecurityKey()
+	_ = loadDurableReplayStore()
 	loadAgentCapabilities()
 
 	fmt.Printf("[AGENT] Linux Agent %s running. UUID: %s\n", AgentVersion, agentUUID)

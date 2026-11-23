@@ -16,10 +16,12 @@ import (
 	"time"
 
 	"github.com/go-redis/redis/v8"
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"gorm.io/gorm"
 
 	"go_incident_analysis/SERVER/go_core/database"
+	"go_incident_analysis/SERVER/go_core/security"
 	"go_incident_analysis/portal/dashboard/core"
 )
 
@@ -609,34 +611,22 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 						siteID = "default"
 					}
 
-					// 4. Build HMAC-Signed Command Payload for Distribution Agent
+					// 4. Build Canonical v2 HMAC-Signed Command Payload for Distribution Agent
 					if params == nil {
 						params = make(map[string]interface{})
 					}
-					paramsBytes, _ := json.Marshal(params)
-					paramsHashArr := sha256.Sum256(paramsBytes)
-					paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-
-					ts := time.Now().Unix()
 					secretKey := agentHMACKey()
 					if len(secretKey) == 0 {
-						secretKey = []byte(os.Getenv("OSI_SECURITY_KEY"))
-						if len(secretKey) == 0 {
-							secretKey = []byte("ENTERPRISE_AIOPS_SECRET_KEY_V1")
-						}
+						fmt.Printf("[NATS REMEDIATION SECURITY] Aborting command '%s' for %s: agent signing key is not configured\n", action, targetPC)
+						return
 					}
-					msgToSign := fmt.Sprintf("%s:%d:%s:%s", action, ts, paramsHashHex, execID)
-
-					mac := hmac.New(sha256.New, secretKey)
-					mac.Write([]byte(msgToSign))
-					token := hex.EncodeToString(mac.Sum(nil))
-
-					agentCmd := map[string]interface{}{
-						"command":      action,
-						"params":       params,
-						"timestamp":    ts,
-						"execution_id": execID,
-						"token":        token,
+					if !security.ValidExecutionIDRegex.MatchString(strings.TrimSpace(execID)) {
+						execID = uuid.NewString()
+					}
+					agentCmd, signErr := security.BuildSignedCommandEnvelopeV2(secretKey, targetPC, action, "", execID, params)
+					if signErr != nil {
+						fmt.Printf("[NATS REMEDIATION SECURITY] Failed signing command '%s' for %s: %v\n", action, targetPC, signErr)
+						return
 					}
 					agentCmdBytes, _ := json.Marshal(agentCmd)
 
@@ -800,13 +790,19 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 					dbConn.Raw("SELECT COALESCE(ip, '') FROM devices WHERE LOWER(name) = LOWER(?) LIMIT 1", targetPC).Scan(&targetIP)
 				}
 
-				agentCmd := map[string]interface{}{
-					"command": "ROLLBACK",
-					"params": map[string]interface{}{
-						"target_action": p.TargetAction,
-						"restore_state": p.RestoreState,
-					},
-					"timestamp": time.Now().Unix(),
+				secretKey := agentHMACKey()
+				if len(secretKey) == 0 {
+					fmt.Printf("[NATS ROLLBACK SECURITY] Aborting ROLLBACK for %s: agent signing key is not configured\n", targetPC)
+					return
+				}
+				rollbackParams := map[string]interface{}{
+					"target_action": p.TargetAction,
+					"restore_state": p.RestoreState,
+				}
+				agentCmd, signErr := security.BuildSignedCommandEnvelopeV2(secretKey, targetPC, "ROLLBACK", "", uuid.NewString(), rollbackParams)
+				if signErr != nil {
+					fmt.Printf("[NATS ROLLBACK SECURITY] Failed signing ROLLBACK for %s: %v\n", targetPC, signErr)
+					return
 				}
 				agentCmdBytes, _ := json.Marshal(agentCmd)
 

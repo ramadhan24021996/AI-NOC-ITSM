@@ -2,12 +2,10 @@ package api
 
 import (
 	"bufio"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"net"
 	"net/http"
 	"os/exec"
@@ -16,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"go_incident_analysis/SERVER/go_core/security"
 	"go_incident_analysis/portal/dashboard/middleware"
 )
 
@@ -558,47 +557,33 @@ func (h *Handler) ClearPrinterQueue(c *gin.Context) {
 	}
 
 	if targetIP != "" {
-		execID := fmt.Sprintf("spooler_%d", time.Now().UnixNano())
-		cmdParams := map[string]interface{}{
-			"printer_name": printerName,
-			"printer_id":   printerID,
-		}
-		paramsBytes, _ := json.Marshal(cmdParams)
-		paramsHashArr := sha256.Sum256(paramsBytes)
-		paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-
-		ts := time.Now().Unix()
 		secretKey := agentHMACKey()
-		msgToSign := fmt.Sprintf("CLEAR_SPOOLER:%d:%s:%s", ts, paramsHashHex, execID)
-
-		mac := hmac.New(sha256.New, secretKey)
-		mac.Write([]byte(msgToSign))
-		token := hex.EncodeToString(mac.Sum(nil))
-
-		payloadStruct := map[string]interface{}{
-			"command":      "CLEAR_SPOOLER",
-			"params":       cmdParams,
-			"token":        token,
-			"timestamp":    ts,
-			"execution_id": execID,
-		}
-
-		addr := net.JoinHostPort(targetIP, "10000")
-		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
-		if err == nil {
-			defer conn.Close()
-			payloadBytes, _ := json.Marshal(payloadStruct)
-			_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
-			if _, wErr := conn.Write(append(payloadBytes, '\n')); wErr == nil {
-				reader := bufio.NewReader(conn)
-				if respBytes, rErr := reader.ReadBytes('\n'); rErr == nil {
-					var resp map[string]interface{}
-					if jErr := json.Unmarshal(respBytes, &resp); jErr == nil {
-						agentExecuted = true
-						if msg, ok := resp["message"].(string); ok {
-							agentMsg = msg
-						} else {
-							agentMsg = "Cleared via TCP agent daemon"
+		if len(secretKey) > 0 {
+			execID := uuid.NewString()
+			cmdParams := map[string]interface{}{
+				"printer_name": printerName,
+				"printer_id":   printerID,
+			}
+			payloadStruct, signErr := security.BuildSignedCommandEnvelopeV2(secretKey, pcName, "CLEAR_SPOOLER", "", execID, cmdParams)
+			if signErr == nil {
+				addr := net.JoinHostPort(targetIP, "10000")
+				conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+				if err == nil {
+					defer conn.Close()
+					payloadBytes, _ := json.Marshal(payloadStruct)
+					_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+					if _, wErr := conn.Write(append(payloadBytes, '\n')); wErr == nil {
+						reader := bufio.NewReader(conn)
+						if respBytes, rErr := reader.ReadBytes('\n'); rErr == nil {
+							var resp map[string]interface{}
+							if jErr := json.Unmarshal(respBytes, &resp); jErr == nil {
+								agentExecuted = true
+								if msg, ok := resp["message"].(string); ok {
+									agentMsg = msg
+								} else {
+									agentMsg = "Cleared via TCP agent daemon"
+								}
+							}
 						}
 					}
 				}
