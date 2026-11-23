@@ -18,31 +18,35 @@ import (
 	"gorm.io/gorm"
 )
 
-// CheckSameOrigin accepts requests with no Origin header (non-browser clients, which are
-// still subject to token auth) or whose Origin host/hostname equals the request Host or ALLOWED_ORIGIN.
+// CheckSameOrigin enforces strict host:port origin validation (P1-3 CSWSH hardening).
+// Rejects cross-port origins on the same host (no port-stripping bypass) and rejects
+// empty Origin when browser Sec-Fetch-* headers are present.
 func CheckSameOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
+		// Reject browser requests missing Origin; allow non-browser clients (still auth-gated)
+		if r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
+			return false
+		}
 		return true
 	}
 	u, err := url.Parse(origin)
-	if err != nil {
+	if err != nil || u == nil || u.Host == "" {
 		return false
 	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	// Strict host:port match (prevents cross-port CSWSH)
 	if strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
-	// When proxied behind Nginx (e.g. port 9443 -> 9999), Nginx `proxy_set_header Host $host`
-	// strips the external port while browser `Origin` includes `:9443`. Compare hostnames without port.
-	reqHostOnly := r.Host
-	if idx := strings.IndexByte(reqHostOnly, ':'); idx != -1 {
-		reqHostOnly = reqHostOnly[:idx]
-	}
-	if u.Hostname() != "" && strings.EqualFold(u.Hostname(), reqHostOnly) {
-		return true
-	}
-	if allowed := os.Getenv("ALLOWED_ORIGIN"); allowed != "" && strings.EqualFold(origin, allowed) {
-		return true
+	if allowed := strings.TrimSpace(os.Getenv("ALLOWED_ORIGIN")); allowed != "" {
+		for _, item := range strings.Split(allowed, ",") {
+			if strings.EqualFold(origin, strings.TrimSpace(item)) {
+				return true
+			}
+		}
 	}
 	return false
 }

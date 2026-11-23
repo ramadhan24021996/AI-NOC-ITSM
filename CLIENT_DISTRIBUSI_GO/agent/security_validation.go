@@ -13,7 +13,16 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"go_incident_analysis/portal/pkg/otacrypto"
 )
+
+// EmbeddedOTAPublicKeyPEM may be set at build time via -ldflags "-X main.EmbeddedOTAPublicKeyPEM=..."
+var EmbeddedOTAPublicKeyPEM string
+
+func verifyAndStageOTA(params map[string]interface{}, exePath string) (string, error) {
+	return otacrypto.StageVerifiedOTADownload(params, EmbeddedOTAPublicKeyPEM, exePath)
+}
 
 var validWindowsEventLogNames = map[string]bool{
 	"System":          true,

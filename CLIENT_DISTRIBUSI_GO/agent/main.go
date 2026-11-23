@@ -770,74 +770,43 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		return map[string]interface{}{"status": "error", "message": "No snapshot found to rollback"}
 
 	case "UPDATE_AGENT":
-		urlStr, _ := params["download_url"].(string)
-		expectedHash, _ := params["sha256"].(string)
-		if urlStr == "" || expectedHash == "" {
-			return map[string]interface{}{"status": "error", "message": "Missing download_url or sha256"}
-		}
-
-		fmt.Printf("[OTA UPDATE] Received secure update request from %s\n", urlStr)
-
-		// 1. Download to temp file
-		tmpFile := filepath.Join(os.TempDir(), "osi_agent_update.exe")
-		resp, err := http.Get(urlStr)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Download failed: " + err.Error()}
-		}
-		defer resp.Body.Close()
-
-		out, err := os.Create(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to create temp file: " + err.Error()}
-		}
-		_, err = io.Copy(out, resp.Body)
-		out.Close()
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to write temp file: " + err.Error()}
-		}
-
-		// 2. Verify SHA-256 Signature
-		f, err := os.Open(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to open downloaded file: " + err.Error()}
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return map[string]interface{}{"status": "error", "message": "Hashing failed: " + err.Error()}
-		}
-		f.Close()
-		actualHash := hex.EncodeToString(h.Sum(nil))
-		if actualHash != expectedHash {
-			os.Remove(tmpFile)
-			return map[string]interface{}{"status": "error", "message": fmt.Sprintf("Hash mismatch. Expected: %s, Got: %s (Malware prevention active)", expectedHash, actualHash)}
-		}
-
-		// 3. Replace executable
 		exePath, err := os.Executable()
 		if err != nil {
 			return map[string]interface{}{"status": "error", "message": "Failed to get executable path: " + err.Error()}
 		}
+
+		fmt.Printf("[OTA UPDATE] Verifying ECDSA P-256 signed update request...\n")
+		tmpFile, err := verifyAndStageOTA(params, exePath)
+		if err != nil {
+			return map[string]interface{}{"status": "error", "message": "OTA security verification failed: " + err.Error()}
+		}
+
+		// Replace executable atomically after ECDSA + SHA-256 verification
 		oldPath := exePath + ".old"
-		os.Remove(oldPath)
+		_ = os.Remove(oldPath)
 		if err := os.Rename(exePath, oldPath); err != nil {
+			_ = os.Remove(tmpFile)
 			return map[string]interface{}{"status": "error", "message": "Failed to rename current executable: " + err.Error()}
 		}
 		if err := os.Rename(tmpFile, exePath); err != nil {
-			os.Rename(oldPath, exePath) // rollback
+			_ = os.Rename(oldPath, exePath) // rollback
+			_ = os.Remove(tmpFile)
 			return map[string]interface{}{"status": "error", "message": "Failed to install new executable: " + err.Error()}
 		}
 
-		// 4. Restart service quietly via detached script
-		batPath := filepath.Join(os.TempDir(), "osi_update_restart.bat")
-		batContent := "@echo off\r\ntimeout /t 2 /nobreak\r\nnet stop \"OSI AI Agent\"\r\nnet start \"OSI AI Agent\"\r\ndel \"%~f0\"\r\n"
-		os.WriteFile(batPath, []byte(batContent), 0644)
+		// Restart service cleanly using an exclusive temp script in exe dir (no world-writable os.TempDir)
+		batFile, batErr := os.CreateTemp(filepath.Dir(exePath), ".osi_restart_*.bat")
+		if batErr == nil {
+			batPath := batFile.Name()
+			batContent := "@echo off\r\ntimeout /t 2 /nobreak\r\nnet stop \"OSI AI Agent\"\r\nnet start \"OSI AI Agent\"\r\ndel \"%~f0\"\r\n"
+			_, _ = batFile.WriteString(batContent)
+			_ = batFile.Close()
+			cmdObj := exec.Command("cmd.exe", "/C", "start", "/b", batPath)
+			cmdObj.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+			_ = cmdObj.Start()
+		}
 
-		cmdObj := exec.Command("cmd.exe", "/C", "start", "/b", batPath)
-		cmdObj.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		cmdObj.Start()
-
-		return map[string]interface{}{"status": "success", "message": "Secure OTA update verified and applied. Restarting agent..."}
+		return map[string]interface{}{"status": "success", "message": "ECDSA-signed OTA update verified and applied. Restarting agent..."}
 
 	case "START_CHAOS":
 		b, _ := json.Marshal(params)

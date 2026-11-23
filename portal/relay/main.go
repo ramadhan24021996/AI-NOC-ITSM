@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +26,9 @@ var (
 	TelegramBotToken string
 	TelegramChatID   string
 	HMACSecret       []byte
+
+	replayMu   sync.Mutex
+	replaySeen = make(map[string]int64)
 )
 
 type RelayPayload struct {
@@ -65,7 +71,7 @@ func verifySignature(c *gin.Context, body []byte) (bool, string) {
 		return false, "Invalid Timestamp Format"
 	}
 
-	// [WS-2 / T-10] Strict 60-second replay window protection (was 24 hours)
+	// [WS-2 / T-10] Strict 60-second replay window protection
 	now := time.Now().Unix()
 	if math.Abs(float64(now-tsInt)) > 60 {
 		return false, "Request Timestamp Expired (>60s skew)"
@@ -80,6 +86,26 @@ func verifySignature(c *gin.Context, body []byte) (bool, string) {
 	if !hmac.Equal([]byte(expectedMAC), []byte(sig)) {
 		return false, "Invalid Signature"
 	}
+
+	// Per-signature + body digest replay cache (single-use within 60s skew window)
+	nonce := strings.TrimSpace(c.GetHeader("X-Nonce"))
+	reqSum := sha256.Sum256(append([]byte(ts+":"+nonce+":"+sig+":"), body...))
+	replayKey := hex.EncodeToString(reqSum[:])
+
+	replayMu.Lock()
+	defer replayMu.Unlock()
+	if len(replaySeen) > 4096 {
+		cutoff := now - 90
+		for k, seenTs := range replaySeen {
+			if seenTs < cutoff {
+				delete(replaySeen, k)
+			}
+		}
+	}
+	if prevTs, exists := replaySeen[replayKey]; exists && (now-prevTs) <= 90 {
+		return false, "Replay detected: request already consumed"
+	}
+	replaySeen[replayKey] = now
 
 	return true, "OK"
 }
@@ -210,10 +236,7 @@ func sendTelegramPhotoMessage(photoBytes []byte, caption string, replyMarkup str
 	return tgResp.Result.MessageID, nil
 }
 
-func main() {
-	initEnv()
-	gin.SetMode(gin.ReleaseMode)
-
+func buildRelayRouter() *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
@@ -297,11 +320,45 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"success": true, "message_id": messageID})
 	})
 
+	return r
+}
+
+func main() {
+	initEnv()
+	gin.SetMode(gin.ReleaseMode)
+	r := buildRelayRouter()
+
 	fmt.Println("==================================================")
 	fmt.Println("[SECURE] SECURE RELAY API (EDGE WORKER) STARTED (Go)")
-	fmt.Println("[SECURE] Zero-Trust HMAC Endpoint Protection: ACTIVE")
+	fmt.Println("[SECURE] Zero-Trust HMAC + Single-Use Replay Protection: ACTIVE")
 	fmt.Println("==================================================")
 
 	port := getEnv("RELAY_PORT", "9998")
-	r.Run(":" + port)
+	certFile := strings.TrimSpace(os.Getenv("RELAY_TLS_CERT"))
+	keyFile := strings.TrimSpace(os.Getenv("RELAY_TLS_KEY"))
+	requireTLS := strings.EqualFold(strings.TrimSpace(os.Getenv("RELAY_REQUIRE_TLS")), "true") || strings.TrimSpace(os.Getenv("RELAY_REQUIRE_TLS")) == "1"
+
+	srv := &http.Server{
+		Addr:              ":" + port,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+
+	if certFile != "" && keyFile != "" {
+		fmt.Printf("[SECURE] Relay TLS listener active on :%s\n", port)
+		if err := srv.ListenAndServeTLS(certFile, keyFile); err != nil {
+			fmt.Printf("[RELAY FATAL] TLS server failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if requireTLS {
+		fmt.Println("[RELAY FATAL] RELAY_REQUIRE_TLS=true but RELAY_TLS_CERT/RELAY_TLS_KEY missing")
+		os.Exit(1)
+	}
+	if err := srv.ListenAndServe(); err != nil {
+		fmt.Printf("[RELAY FATAL] HTTP server failed: %v\n", err)
+		os.Exit(1)
+	}
 }

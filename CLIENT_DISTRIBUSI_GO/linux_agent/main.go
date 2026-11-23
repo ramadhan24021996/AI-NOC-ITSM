@@ -1260,55 +1260,18 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		return map[string]interface{}{"status": "error", "message": "No snapshot found to rollback"}
 
 	case "UPDATE_AGENT":
-		urlStr, _ := params["download_url"].(string)
-		expectedHash, _ := params["sha256"].(string)
-		if urlStr == "" || expectedHash == "" {
-			return map[string]interface{}{"status": "error", "message": "Missing download_url or sha256"}
-		}
-
-		fmt.Printf("[OTA UPDATE] Received secure update request from %s\n", urlStr)
-
-		// 1. Download to temp file
-		tmpFile := "/tmp/osi_agent_update.bin"
-		resp, err := http.Get(urlStr)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Download failed: " + err.Error()}
-		}
-		defer resp.Body.Close()
-
-		out, err := os.Create(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to create temp file: " + err.Error()}
-		}
-		_, err = io.Copy(out, resp.Body)
-		out.Close()
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to write temp file: " + err.Error()}
-		}
-
-		// 2. Verify SHA-256 Signature
-		f, err := os.Open(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to open downloaded file: " + err.Error()}
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return map[string]interface{}{"status": "error", "message": "Hashing failed: " + err.Error()}
-		}
-		f.Close()
-		actualHash := hex.EncodeToString(h.Sum(nil))
-		expectedClean := strings.ToLower(strings.TrimSpace(expectedHash))
-		if expectedClean == "" || expectedClean == "skip" || len(expectedClean) != 64 || actualHash != expectedClean {
-			os.Remove(tmpFile)
-			return map[string]interface{}{"status": "error", "message": fmt.Sprintf("Hash mismatch or invalid SHA-256 signature. Expected: %s, Got: %s (Malware prevention active)", expectedHash, actualHash)}
-		}
-
-		// 3. Replace executable safely across different mount points / filesystems (EXDEV safe)
 		exePath, err := os.Executable()
 		if err != nil {
 			return map[string]interface{}{"status": "error", "message": "Failed to get executable path: " + err.Error()}
 		}
+
+		fmt.Printf("[OTA UPDATE] Verifying ECDSA P-256 signed update request...\n")
+		tmpFile, err := verifyAndStageOTA(params, exePath)
+		if err != nil {
+			return map[string]interface{}{"status": "error", "message": "OTA security verification failed: " + err.Error()}
+		}
+
+		// Replace executable safely across different mount points / filesystems (EXDEV safe)
 		_ = os.Remove(exePath) // Linux allows removing running binary
 
 		srcData, errRead := os.ReadFile(tmpFile)

@@ -14,7 +14,15 @@ import (
 	"time"
 
 	"go_incident_analysis/SERVER/go_core/security"
+	"go_incident_analysis/portal/pkg/otacrypto"
 )
+
+// EmbeddedOTAPublicKeyPEM may be set at build time via -ldflags "-X main.EmbeddedOTAPublicKeyPEM=..."
+var EmbeddedOTAPublicKeyPEM string
+
+func verifyAndStageOTA(params map[string]interface{}, exePath string) (string, error) {
+	return otacrypto.StageVerifiedOTADownload(params, EmbeddedOTAPublicKeyPEM, exePath)
+}
 
 var validHostnameRegex = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 var safeServerHostRegex = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,253}$`)
