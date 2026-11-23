@@ -282,58 +282,104 @@ class ApiRouter:
         }
 
     def _handle_execute_remediation(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
-        incident_id = body.get("incident_id", 0)
-        action = body.get("action", "RESTART_SERVICE")
-        device_name = body.get("device_name") or body.get("pc_name", "UNKNOWN_DEVICE")
-        operator = body.get("operator_id", "SYSTEM_AUTONOMOUS")
+        if not isinstance(body, dict):
+            return 400, {"status": "BAD_REQUEST", "error": "Invalid JSON payload", "health_verified": False}
 
-        snapshot_id = f"snap-{incident_id if incident_id else 'sys'}-{int(time.time())}"
-        result_status = "SUCCESS"
-        verified = True
+        incident_id = body.get("incident_id", 0)
+        action = str(body.get("action", "") or "").strip()
+        device_name = str(body.get("device_name") or body.get("pc_name") or "").strip()
+        operator = str(body.get("operator_id") or "SYSTEM_AUTONOMOUS").strip()
+
+        if not incident_id or not action or not device_name:
+            return 400, {
+                "status": "BAD_REQUEST",
+                "error": "incident_id, device_name, and action are required",
+                "health_verified": False,
+            }
+
+        # P0-6 PolicyEngine / destructive command guardrail (fail-closed)
+        action_lower = action.lower()
+        destructive_tokens = ("rm -rf", "mkfs", "dd if=", "format ", ";", "&&", "|", "$(", "`", "bash -c", "cmd /c", "powershell")
+        if any(tok in action_lower for tok in destructive_tokens):
+            return 403, {
+                "status": "POLICY_BLOCKED",
+                "incident_id": incident_id,
+                "device_name": device_name,
+                "action": action,
+                "error": "Action rejected by Zero-Trust Policy guardrail",
+                "health_verified": False,
+            }
 
         try:
-            # Execute remediation via verification and action execution engines
             try:
-                from execution.verification_engine import VerificationEngine
-                from planning.adaptive_action_planner import AdaptiveActionPlanner
-                from core.adaptive_incident_model import IncidentContext, IncidentState
+                from engines.policy_engine import PolicyEngine
             except ImportError:
-                from python_ai_core.execution.verification_engine import VerificationEngine
-                from python_ai_core.planning.adaptive_action_planner import AdaptiveActionPlanner
-                from python_ai_core.core.adaptive_incident_model import IncidentContext, IncidentState
+                from SERVER.python_ai_core.engines.policy_engine import PolicyEngine
+            policy_engine = PolicyEngine()
+            if hasattr(policy_engine, "evaluate_action"):
+                pol_res = policy_engine.evaluate_action(action=action, target=device_name, operator=operator)
+                if isinstance(pol_res, dict) and pol_res.get("allowed") is False:
+                    return 403, {
+                        "status": "POLICY_BLOCKED",
+                        "incident_id": incident_id,
+                        "device_name": device_name,
+                        "action": action,
+                        "error": pol_res.get("reason", "Denied by PolicyEngine"),
+                        "health_verified": False,
+                    }
+        except Exception as pe:
+            logger.debug(f"[REST_ROUTER] PolicyEngine optional hook skipped: {pe}")
 
-            planner = AdaptiveActionPlanner()
-            verifier = VerificationEngine()
+        snapshot_id = f"snap-{incident_id}-{int(time.time())}"
+        result_status = "PENDING_VERIFICATION"
+        verified = False
+        post_telemetry = body.get("post_telemetry")
+        exec_evidence = body.get("execution_evidence") or body.get("execution_result")
 
-            ctx = IncidentContext(
-                incident_id=str(incident_id) if incident_id else "inc-rem-01",
-                device_id=device_name,
-                current_state=IncidentState.EXECUTING
-            )
-            plan = planner.generate_adaptive_plan(ctx)
-            v_res = verifier.verify_remediation(
-                action_id=action,
-                verification_steps=["CHECK_METRICS", "PING_TARGET"],
-                target_asset=device_name,
-                execution_result={"success": True, "exit_code": 0},
-                incident_id=str(incident_id)
-            )
-            if isinstance(v_res, dict) and not v_res.get("verified", True) and not v_res.get("passed", True):
-                result_status = "PARTIAL_SUCCESS"
+        # Governance Rule #6: Dual-evidence binding (execution_evidence + post_remediation_evidence) required
+        if isinstance(exec_evidence, dict) and isinstance(post_telemetry, dict):
+            try:
+                try:
+                    from execution.verification_engine import VerificationEngine
+                except ImportError:
+                    try:
+                        from python_ai_core.execution.verification_engine import VerificationEngine
+                    except ImportError:
+                        from SERVER.python_ai_core.execution.verification_engine import VerificationEngine
+
+                verifier = VerificationEngine()
+                v_res = verifier.verify_remediation(
+                    action_id=action,
+                    verification_steps=["CHECK_METRICS", "PING_TARGET"],
+                    target_asset=device_name,
+                    execution_result=exec_evidence,
+                    post_telemetry=post_telemetry,
+                    incident_id=str(incident_id),
+                )
+                if isinstance(v_res, dict) and v_res.get("outcome_verified", False) and v_res.get("all_verified", False):
+                    result_status = "VERIFIED_SUCCESS"
+                    verified = True
+                else:
+                    result_status = "PENDING_VERIFICATION"
+                    verified = False
+            except Exception as e:
+                logger.warning(f"[REST_ROUTER] Remediation verification engine warning: {e}")
+                result_status = "PENDING_VERIFICATION"
                 verified = False
-        except Exception as e:
-            logger.warning(f"[REST_ROUTER] Remediation execution engine warning: {e}")
 
-        return 200, {
-            "status": "REMEDIATION_EXECUTED",
+        # Rule #6: Return HTTP 202 (non-200) when dual-evidence verification is not yet satisfied
+        http_status = 200 if verified else 202
+        return http_status, {
+            "status": "VERIFIED_SUCCESS" if verified else "PENDING_VERIFICATION",
             "incident_id": incident_id,
             "device_name": device_name,
             "action": action,
             "executed_by": operator,
             "result": result_status,
             "health_verified": verified,
+            "rule6_gate": "VERIFIED" if verified else "LOCKED_UNTIL_DUAL_EVIDENCE",
             "rollback_snapshot_id": snapshot_id,
-            "timestamp": time.time()
+            "timestamp": time.time(),
         }
 
     def _handle_rag_query(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:

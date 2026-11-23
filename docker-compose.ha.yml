@@ -24,7 +24,7 @@ services:
     volumes:
       - postgres_primary_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     networks:
       - osi-ha-backend
 
@@ -39,7 +39,7 @@ services:
     volumes:
       - postgres_replica_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     networks:
       - osi-ha-backend
     depends_on:
@@ -62,7 +62,7 @@ services:
     volumes:
       - ./config/nats_cluster/nats1.conf:/etc/nats/nats1.conf:ro
     ports:
-      - "4222:4222"
+      - "127.0.0.1:4222:4222"
     networks:
       - osi-ha-backend
 
