@@ -53,8 +53,56 @@ window.onerror = function (msg, url, lineNo, columnNo, error) {
         }
       }
 
+      function showMfaEnrollmentBanner(message) {
+        window.__mfaEnrollmentLocked = true;
+        if (document.getElementById('mfa-enrollment-lock-banner')) return;
+        const bar = document.createElement('div');
+        bar.id = 'mfa-enrollment-lock-banner';
+        bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99998;background:#7c2d12;color:#ffedd5;border-bottom:2px solid #f59e0b;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.45);';
+
+        const msgSpan = document.createElement('span');
+        msgSpan.textContent = '🔐 ' + (message || 'Sesi Anda terkunci (WS & API nonaktif) hingga aktivasi 2FA TOTP selesai.');
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:8px;flex-shrink:0;';
+
+        const setupBtn = document.createElement('button');
+        setupBtn.type = 'button';
+        setupBtn.textContent = 'Buka Setup 2FA';
+        setupBtn.style.cssText = 'background:#f59e0b;color:#111827;border:none;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;';
+        setupBtn.addEventListener('click', function () {
+          if (window.Nav && typeof window.Nav.go === 'function') window.Nav.go('rbac');
+          setTimeout(function () {
+            if (window.Panels && window.Panels.rbac && typeof window.Panels.rbac.setTab === 'function') {
+              window.Panels.rbac.setTab('profile');
+            }
+          }, 150);
+        });
+
+        const logoutBtn = document.createElement('button');
+        logoutBtn.type = 'button';
+        logoutBtn.textContent = 'Logout / Ganti Akun';
+        logoutBtn.style.cssText = 'background:#334155;color:#f8fafc;border:1px solid #64748b;border-radius:6px;padding:6px 12px;cursor:pointer;';
+        logoutBtn.addEventListener('click', function () {
+          window.__mfaEnrollmentLocked = false;
+          bar.remove();
+          if (typeof window.doLogout === 'function') {
+            window.doLogout();
+          } else {
+            promptReLogin();
+          }
+        });
+
+        actions.appendChild(setupBtn);
+        actions.appendChild(logoutBtn);
+        bar.appendChild(msgSpan);
+        bar.appendChild(actions);
+        if (document.body) document.body.appendChild(bar);
+      }
+
       async function refreshJwtToken() {
         if (sessionStorage.getItem('explicit_logout') === '1') return null;
+        if (window.__mfaEnrollmentLocked) return null;
         const currentToken = sessionStorage.getItem('noc_jwt_token') || localStorage.getItem('noc_jwt_token') || localStorage.getItem('token') || '';
         if (!currentToken) return null;
         if (_refreshPromise) return _refreshPromise;
@@ -131,7 +179,13 @@ window.onerror = function (msg, url, lineNo, columnNo, error) {
         const resp = await originalFetch(url, options);
 
         if (isLocal && !isAuthEndpoint) {
-          if (resp.headers && resp.headers.get && resp.headers.get('X-Token-Expired') === 'true') {
+          if (resp.status === 403) {
+            resp.clone().json().then(function (d) {
+              if (d && d.mfa_enrollment_required) {
+                showMfaEnrollmentBanner(d.message);
+              }
+            }).catch(function () {});
+          } else if (resp.headers && resp.headers.get && resp.headers.get('X-Token-Expired') === 'true') {
             refreshJwtToken();
           } else if (resp.status === 401 && token && sessionStorage.getItem('explicit_logout') !== '1') {
             const newToken = await refreshJwtToken();

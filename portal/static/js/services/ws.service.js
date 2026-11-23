@@ -22,6 +22,10 @@
         return (window.UI && window.UI.Templates && window.UI.Templates.AppShell) || (typeof Nav !== 'undefined' ? Nav : null);
       },
       connect() {
+        if (window.__mfaEnrollmentLocked) {
+          this._setStatus('offline');
+          return;
+        }
         if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) return;
         this._setStatus('connecting');
         try {
@@ -46,6 +50,7 @@
             const bus = this._bus();
             if (bus && bus.emit) bus.emit('ws:disconnected');
             // Auto-reconnect after 3 seconds (deduplicated timer), refreshing token if needed
+            if (window.__mfaEnrollmentLocked) return;
             if (this._reconnectTimer) clearTimeout(this._reconnectTimer);
             this._reconnectTimer = setTimeout(async () => {
               this._reconnectTimer = null;

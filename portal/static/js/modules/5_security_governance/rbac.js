@@ -991,13 +991,24 @@ Object.assign(window.Panels, {
         body: JSON.stringify({ code, password })
       });
       if (this._isMutationSuccess(resp)) {
-        if (resp && resp.token) {
-          sessionStorage.setItem('noc_jwt_token', resp.token);
+        const newToken = (resp && resp.data && resp.data.token) || (resp && resp.token);
+        if (newToken) {
+          sessionStorage.setItem('noc_jwt_token', newToken);
           sessionStorage.setItem('noc_auth', '1');
+          localStorage.removeItem('noc_jwt_token');
         }
-        Notify.toast('✅ 2FA Aktif', 'Two-Factor Authentication berhasil diaktifkan.', 'ok', 3000);
+        window.__mfaEnrollmentLocked = false;
+        const lockBanner = document.getElementById('mfa-enrollment-lock-banner');
+        if (lockBanner) lockBanner.remove();
+        Notify.toast('✅ 2FA Aktif', 'Two-Factor Authentication berhasil diaktifkan. Menghubungkan ulang WebSocket...', 'ok', 3500);
         this.cancelSetupMfa();
         await this.loadMfaStatus();
+        if (window.WSService && typeof window.WSService.reconnect === 'function') {
+          window.WSService.reconnect();
+        }
+        if (window.NocChat && typeof window.NocChat.connectWS === 'function') {
+          window.NocChat.connectWS();
+        }
       } else {
         Notify.toast('⚠️ Gagal Aktivasi 2FA', this._extractError(resp, 'Kode OTP atau password tidak valid'), 'warn', 4500);
       }
