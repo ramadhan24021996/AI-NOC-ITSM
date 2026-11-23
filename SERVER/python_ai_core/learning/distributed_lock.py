@@ -37,15 +37,17 @@ class DistributedLockManager:
     end
     """
 
-    def __init__(self, redis_client: Optional[Any] = None, default_ttl_sec: float = 10.0):
+    def __init__(self, redis_client: Optional[Any] = None, default_ttl_sec: float = 10.0, allow_local_fallback: bool = False):
         self.default_ttl = default_ttl_sec
-        self.redis = redis_client or self._connect_redis()
+        self.allow_local_fallback = bool(allow_local_fallback)
+        self.redis = redis_client if redis_client is not None else self._connect_redis()
         self._local_locks: Dict[str, threading.Lock] = {}
+        self._local_token_owners: Dict[str, str] = {}
         self._local_locks_guard = threading.Lock()
 
     def _connect_redis(self):
         if not redis:
-            logger.warning("[DISTRIBUTED LOCK] redis-py not installed. Falling back to local thread lock.")
+            logger.error("[DISTRIBUTED LOCK] redis-py not installed (fail-closed unless allow_local_fallback=True).")
             return None
 
         redis_host = os.environ.get("REDIS_HOST", "redis")
@@ -65,7 +67,7 @@ class DistributedLockManager:
             logger.info(f"[DISTRIBUTED LOCK] Redis connected successfully ({redis_host}:{redis_port})")
             return r
         except Exception as e:
-            logger.warning(f"[DISTRIBUTED LOCK] Redis connection failed ({e}). Fallback to local locks.")
+            logger.error(f"[DISTRIBUTED LOCK] Redis connection failed ({e}). Fail-closed active.")
             return None
 
     def _get_local_lock(self, lock_key: str) -> threading.Lock:
@@ -77,7 +79,8 @@ class DistributedLockManager:
     def acquire(self, resource_key: str, ttl_sec: Optional[float] = None, timeout_sec: float = 5.0) -> Optional[str]:
         """
         Acquire distributed lock for a resource.
-        Returns token UUID string if acquired, or None if timed out.
+        P2-1 Hardening: Fail-closed when Redis is unavailable or errors (no silent local-lock fallback
+        that breaks cross-container mutual exclusion or deadlocks on Redis recovery).
         """
         ttl = ttl_sec or self.default_ttl
         ttl_ms = int(ttl * 1000)
@@ -85,11 +88,14 @@ class DistributedLockManager:
         token = f"{uuid.uuid4().hex}:{time.time()}"
         start_time = time.time()
 
-        # Fallback to local thread lock if Redis is unavailable
         if not self.redis:
+            if not self.allow_local_fallback:
+                logger.error(f"[DISTRIBUTED LOCK] Refusing lock '{lock_name}': Redis unavailable (fail-closed).")
+                return None
             local_lock = self._get_local_lock(lock_name)
-            acquired = local_lock.acquire(timeout=timeout_sec)
-            if acquired:
+            if local_lock.acquire(timeout=timeout_sec):
+                with self._local_locks_guard:
+                    self._local_token_owners[lock_name] = token
                 return token
             return None
 
@@ -97,17 +103,13 @@ class DistributedLockManager:
         retry_delay = 0.05
         while (time.time() - start_time) < timeout_sec:
             try:
-                # SET lock_name token NX PX ttl_ms
                 ok = self.redis.set(lock_name, token, nx=True, px=ttl_ms)
                 if ok:
                     logger.debug(f"[DISTRIBUTED LOCK] Acquired '{lock_name}' with token {token[:8]}.. (TTL: {ttl}s)")
                     return token
             except Exception as e:
-                logger.error(f"[DISTRIBUTED LOCK] Redis acquire error: {e}")
-                # Fallback to local lock on Redis error
-                local_lock = self._get_local_lock(lock_name)
-                if local_lock.acquire(timeout=0.1):
-                    return token
+                logger.error(f"[DISTRIBUTED LOCK] Redis acquire error (fail-closed): {e}")
+                return None
 
             time.sleep(retry_delay)
 
@@ -125,7 +127,13 @@ class DistributedLockManager:
         lock_name = f"lock:{resource_key}"
 
         if not self.redis:
+            if not self.allow_local_fallback:
+                return False
             local_lock = self._get_local_lock(lock_name)
+            with self._local_locks_guard:
+                if self._local_token_owners.get(lock_name) != token:
+                    return False
+                self._local_token_owners.pop(lock_name, None)
             try:
                 local_lock.release()
                 return True
@@ -142,13 +150,7 @@ class DistributedLockManager:
                 return False
         except Exception as e:
             logger.error(f"[DISTRIBUTED LOCK] Redis release error: {e}")
-            # Try releasing local fallback lock
-            local_lock = self._get_local_lock(lock_name)
-            try:
-                local_lock.release()
-                return True
-            except RuntimeError:
-                return False
+            return False
 
     # ── Context Managers ────────────────────────────────────────────────────────
 

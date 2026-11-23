@@ -12,13 +12,14 @@ import time
 import sqlite3
 import json
 import os
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Callable
 
 logger = logging.getLogger("STORE_AND_FORWARD")
 
 class StoreAndForwardEngine:
-    def __init__(self, db_path: str = "/tmp/offline_cache.db"):
+    def __init__(self, db_path: str = "/tmp/offline_cache.db", nats_publisher: Optional[Callable[[str, bytes], Any]] = None):
         self.db_path = db_path
+        self.nats_publisher = nats_publisher
         self._network_status = "ONLINE"
         self._init_db()
         logger.info("[STORE_AND_FORWARD] Store-and-Forward Engine initialized.")
@@ -93,28 +94,73 @@ class StoreAndForwardEngine:
                 "status": "QUEUED_IN_OFFLINE_CACHE"
             }
 
-    def flush_offline_queue_to_nats(self) -> Dict[str, Any]:
-        """Flushes all queued offline packets to L5_NATS upon network recovery."""
+    def flush_offline_queue_to_nats(self, nats_publisher: Optional[Callable[[str, bytes], Any]] = None) -> Dict[str, Any]:
+        """Flushes queued offline packets to L5_NATS JetStream; deletes each row ONLY after verified publish ACK."""
+        publisher = nats_publisher or self.nats_publisher
         flushed_count = 0
+        failed_count = 0
+        remaining_count = 0
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute("SELECT id, packet_uuid, agent_id, payload_json FROM offline_telemetry_queue WHERE status = 'QUEUED'")
+            cursor.execute(
+                "SELECT id, packet_uuid, agent_id, site_id, payload_json, timestamp "
+                "FROM offline_telemetry_queue WHERE status = 'QUEUED' ORDER BY id ASC"
+            )
             rows = cursor.fetchall()
-            flushed_count = len(rows)
+            if publisher is None:
+                remaining_count = len(rows)
+                conn.close()
+                logger.warning(
+                    f"[STORE_AND_FORWARD] Deferred flush of {remaining_count} queued packets: no NATS JetStream publisher configured (preserving queue)."
+                )
+                return {
+                    "status": "RESYNC_DEFERRED_NO_PUBLISHER",
+                    "flushed_packets_count": 0,
+                    "failed_packets_count": 0,
+                    "remaining_queued_count": remaining_count,
+                    "zero_data_loss_verified": remaining_count == 0,
+                    "network_status": self._network_status,
+                }
 
-            cursor.execute("DELETE FROM offline_telemetry_queue WHERE status = 'QUEUED'")
-            conn.commit()
+            for row_id, packet_uuid, agent_id, site_id, payload_json, ts in rows:
+                subject = f"telemetry.offline.{site_id or 'default'}"
+                envelope = json.dumps({
+                    "packet_uuid": packet_uuid,
+                    "agent_id": agent_id,
+                    "site_id": site_id,
+                    "timestamp": ts,
+                    "payload": json.loads(payload_json) if payload_json else {},
+                }).encode("utf-8")
+                try:
+                    ack = publisher(subject, envelope)
+                    if ack:
+                        cursor.execute("DELETE FROM offline_telemetry_queue WHERE id = ?", (row_id,))
+                        conn.commit()
+                        flushed_count += 1
+                    else:
+                        failed_count += 1
+                except Exception as pub_err:
+                    logger.error(f"[STORE_AND_FORWARD] JetStream publish failed for {packet_uuid}: {pub_err}")
+                    failed_count += 1
+
+            cursor.execute("SELECT COUNT(*) FROM offline_telemetry_queue WHERE status = 'QUEUED'")
+            remaining_count = cursor.fetchone()[0]
             conn.close()
-            logger.info(f"[STORE_AND_FORWARD] Successfully flushed {flushed_count} queued packets to L5_NATS. Zero data loss verified.")
+            logger.info(
+                f"[STORE_AND_FORWARD] Flushed {flushed_count} ACKed packets to L5_NATS (failed={failed_count}, remaining={remaining_count})."
+            )
         except Exception as e:
             logger.error(f"[STORE_AND_FORWARD] Error flushing queue: {e}")
+            failed_count += 1
 
         return {
-            "status": "RESYNC_COMPLETED",
+            "status": "RESYNC_COMPLETED" if failed_count == 0 and remaining_count == 0 else "RESYNC_PARTIAL",
             "flushed_packets_count": flushed_count,
-            "zero_data_loss_verified": True,
-            "network_status": "ONLINE"
+            "failed_packets_count": failed_count,
+            "remaining_queued_count": remaining_count,
+            "zero_data_loss_verified": (failed_count == 0 and remaining_count == 0),
+            "network_status": self._network_status,
         }
 
     def get_status_summary(self) -> Dict[str, Any]:

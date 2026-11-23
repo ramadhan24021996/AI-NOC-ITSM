@@ -90,17 +90,20 @@ class ReplaySimulationEngine:
                     "data": result
                 }).encode())
 
-            # ── GAP: Rollback Trigger ──
-            # Auto-trigger rollback jika replay mendeteksi kegagalan (anomaly_found = True)
-            if self.nc and result.get("anomaly_found"):
-                logger.info(f"[REPLAY ENGINE] Anomaly detected in incident {incident_id}. Auto-triggering rollback via NATS.")
+            # ── P2-1 Safety Guard: NEVER trigger live NATS rollback during SIMULATION/TRAINING/FORENSIC/AI_REFLECTION ──
+            mode_upper = str(mode or "FORENSIC").strip().upper()
+            non_live_modes = {"SIMULATION", "TRAINING", "FORENSIC", "AI_REFLECTION"}
+            if self.nc and result.get("anomaly_found") and mode_upper not in non_live_modes:
+                logger.info(f"[REPLAY ENGINE] Anomaly detected in live incident {incident_id} (mode={mode_upper}). Auto-triggering rollback via NATS.")
                 rollback_payload = {
                     "incident_id": incident_id,
                     "action": "AUTO_REVERT",
-                    "reason": "Anomaly detected during Replay Simulation",
+                    "reason": f"Anomaly detected during Replay ({mode_upper})",
                     "triggered_by": "replay_engine"
                 }
                 await self.nc.publish("remediation.rollback", json.dumps(rollback_payload).encode())
+            elif result.get("anomaly_found") and mode_upper in non_live_modes:
+                logger.info(f"[REPLAY ENGINE] Rollback suppressed in non-live replay mode '{mode_upper}' for incident {incident_id}.")
 
         except Exception as e:
             logger.error("[REPLAY ENGINE] Replay request handling failed: %s", e)
@@ -174,9 +177,10 @@ class ReplaySimulationEngine:
                 if acked_at and created_at:
                     op_delay_sec = int((acked_at - created_at).total_seconds())
 
-                # Escalation effectiveness check
-                cur.execute("SELECT COUNT(*) FROM escalation_log WHERE incident_id = %s", (incident_id,))
-                esc_row = cur.fetchone()
+                # Escalation effectiveness check (fixed closed-cursor bug)
+                with conn.cursor() as cur:
+                    cur.execute("SELECT COUNT(*) FROM escalation_log WHERE incident_id = %s", (incident_id,))
+                    esc_row = cur.fetchone()
                 esc_count = esc_row[0] if esc_row else 0
                 if esc_count > 0:
                     escalation_eff = f"Escalated {esc_count} times. Response delay: {op_delay_sec}s."

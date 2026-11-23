@@ -6,6 +6,7 @@ to signed, hard-coded or Obsidian Vault-validated NOC SOP scripts.
 
 import logging
 import hashlib
+import hmac
 import time
 import os
 from typing import Dict, Any, Optional, List
@@ -158,8 +159,8 @@ class SOPRegistryEngine:
                                sop_doc.get("file_name"))
                 continue
 
-            if not signature or len(str(signature).strip()) < 16:
-                logger.warning("[SOP REGISTRY] Skipping unsigned Obsidian SOP '%s' (%s): Signature missing or invalid.",
+            if not self.verify_sop_signature(sop_id=str(sop_id), command=str(command), signature=str(signature or "")):
+                logger.warning("[SOP REGISTRY SECURITY] Skipping Obsidian SOP '%s' (%s): Cryptographic HMAC signature invalid or signing key unavailable.",
                                sop_id, title)
                 continue
 
@@ -184,6 +185,20 @@ class SOPRegistryEngine:
                         sop_id, title, sop_doc.get("backlinks", []))
 
         return loaded_count
+
+    @staticmethod
+    def compute_sop_signature(sop_id: str, command: str, secret: str) -> str:
+        canonical = f"sop-v1|{sop_id.strip()}|{command.strip()}".encode("utf-8")
+        digest = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+        return f"hmac_sha256_{digest}"
+
+    @classmethod
+    def verify_sop_signature(cls, sop_id: str, command: str, signature: str) -> bool:
+        secret = (os.getenv("SOP_SIGNING_SECRET") or os.getenv("OSI_SECURITY_KEY") or "").strip()
+        if not secret or not signature:
+            return False
+        expected = cls.compute_sop_signature(sop_id, command, secret)
+        return hmac.compare_digest(str(signature).strip(), expected)
 
     def reload_catalog(self, vault_dir: Optional[str] = None) -> int:
         """Triggers catalog reload from Obsidian Vault."""

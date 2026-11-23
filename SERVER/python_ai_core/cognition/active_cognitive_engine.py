@@ -87,6 +87,7 @@ class ActiveCognitiveEngine:
         js = self.nc.jetstream()
         
         async def message_handler(msg):
+            nacked = False
             try:
                 # ── Sprint Q: Backpressure Gate ──────────────────────────
                 # Extract priority dari data jika tersedia
@@ -102,18 +103,25 @@ class ActiveCognitiveEngine:
                     priority=_priority,
                 )
                 if not allowed:
-                    # Throttled: NAK agar NATS retry setelah backoff
+                    # Throttled: NAK agar NATS retry setelah backoff (JANGAN timpa dengan ack di finally!)
                     await msg.nak()
+                    nacked = True
                     return
                 # ── End Backpressure Gate ────────────────────────────────
                 await self._process_stream(msg)
             except Exception as e:
                 logger.error(f"[ACTIVE_COGNITION] Error processing stream: {e}")
-            finally:
                 try:
-                    await msg.ack()
+                    await msg.nak()
+                    nacked = True
                 except Exception:
-                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)  # Already acked/nacked
+                    logging.getLogger(__name__).debug("Suppressed nak exception", exc_info=True)
+            finally:
+                if not nacked:
+                    try:
+                        await msg.ack()
+                    except Exception:
+                        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)  # Already acked/nacked
 
         try:
             sub = await js.subscribe("telemetry.>", durable="sprint_n_active_watcher", cb=message_handler)
