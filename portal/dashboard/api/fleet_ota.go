@@ -84,6 +84,9 @@ func (h *Handler) DownloadOTABinary(c *gin.Context) {
 
 // TriggerOTAUpdate handles OTA update requests for a specified client device.
 func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config", "remote_access") {
+		return
+	}
 	var req struct {
 		DeviceName string `json:"device_name"`
 		PCName     string `json:"pc_name"`

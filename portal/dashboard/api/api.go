@@ -1476,6 +1476,9 @@ func (h *Handler) GetN8NHealth(c *gin.Context) {
 }
 
 func (h *Handler) TriggerN8NWorkflow(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "execute_remediation", "access_config") {
+		return
+	}
 	var body map[string]interface{}
 	_ = c.ShouldBindJSON(&body)
 
@@ -1523,6 +1526,9 @@ func (h *Handler) TriggerN8NWorkflow(c *gin.Context) {
 }
 
 func (h *Handler) TriggerN8NVaultSyncV41(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "execute_remediation", "access_config") {
+		return
+	}
 	var body map[string]interface{}
 	_ = c.ShouldBindJSON(&body)
 
@@ -1569,6 +1575,9 @@ func (h *Handler) TriggerN8NVaultSyncV41(c *gin.Context) {
 }
 
 func (h *Handler) PublishPostMortemV42(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "execute_remediation", "access_config") {
+		return
+	}
 	var body map[string]interface{}
 	_ = c.ShouldBindJSON(&body)
 

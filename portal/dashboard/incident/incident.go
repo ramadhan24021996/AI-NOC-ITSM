@@ -2193,7 +2193,41 @@ func (h *Handler) GetExecutionTimeline(c *gin.Context) {
 	c.JSON(http.StatusOK, rows)
 }
 
+func requireIncidentPermission(db *gorm.DB, c *gin.Context, perms ...string) bool {
+	role := strings.TrimSpace(c.GetString("role"))
+	actor := strings.TrimSpace(c.GetString("username"))
+	if actor == "" {
+		actor = strings.TrimSpace(c.GetString("user"))
+	}
+	if db == nil {
+		if role == "" {
+			return true
+		}
+		for _, p := range perms {
+			if middleware.CheckPermission(nil, role, p) {
+				return true
+			}
+		}
+		c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "Forbidden", "message": "Role does not have required incident permission"})
+		return false
+	}
+	if actor == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"status": "error", "error": "Unauthorized", "message": "Authenticated operator identity required"})
+		return false
+	}
+	for _, p := range perms {
+		if middleware.CheckPermission(db, role, p) {
+			return true
+		}
+	}
+	c.JSON(http.StatusForbidden, gin.H{"status": "error", "error": "Forbidden", "message": "Role does not have required incident permission"})
+	return false
+}
+
 func (h *Handler) DirectApproveTimeline(c *gin.Context) {
+	if !requireIncidentPermission(h.db, c, "approve_hitl", "execute_remediation", "access_governance") {
+		return
+	}
 	if h.db == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "Database connection unavailable"})
 		return
@@ -7500,6 +7534,9 @@ func (h *Handler) SandboxVerifyIncident(c *gin.Context) {
 //   - Locks the incident state to PENDING_VERIFICATION (NEVER transitions directly to RESOLVED)
 //   - Publishes the remediation trigger over NATS & broadcasts WebSocket state change.
 func (h *Handler) RemediateIncident(c *gin.Context) {
+	if !requireIncidentPermission(h.db, c, "execute_remediation", "approve_hitl") {
+		return
+	}
 	var req struct {
 		IncidentID  interface{} `json:"incident_id"`
 		DeviceName  string      `json:"device_name"`

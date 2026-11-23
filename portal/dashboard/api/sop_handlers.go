@@ -35,16 +35,20 @@ func (h *Handler) GetSOPs(c *gin.Context) {
 	type IncidentRow struct {
 		Flag       string    `gorm:"column:flag"`
 		DeviceName string    `gorm:"column:device_name"`
-		Agent      string    `gorm:"column:agent"`
 		Evidence   string    `gorm:"column:evidence"`
 		Timestamp  time.Time `gorm:"column:timestamp"`
 	}
 	var activeIncidents []IncidentRow
 	h.db.Raw(`
-		SELECT flag, COALESCE(NULLIF(device_name, ''), 'SYSTEM') AS device_name, COALESCE(NULLIF(agent, ''), 'agent') AS agent, COALESCE(NULLIF(evidence, ''), NULLIF(description, ''), 'Anomali terdeteksi') AS evidence, timestamp
-		FROM incidents
-		WHERE status != 'RESOLVED'
-		ORDER BY timestamp DESC LIMIT 20
+		SELECT COALESCE(NULLIF(TRIM(i.flag), ''), 'SYSTEM_ALERT') AS flag,
+		       COALESCE(NULLIF(TRIM(i.device_name), ''), 'SYSTEM') AS device_name,
+		       COALESCE(NULLIF(TRIM(i.evidence), ''), 'Anomali terdeteksi') AS evidence,
+		       i.timestamp
+		FROM incidents i
+		LEFT JOIN incident_states s ON s.incident_id = i.incident_id
+		WHERE UPPER(COALESCE(s.status, '')) != 'RESOLVED'
+		  AND UPPER(COALESCE(i.flag, '')) != 'RESOLVED'
+		ORDER BY i.timestamp DESC LIMIT 20
 	`).Scan(&activeIncidents)
 
 	seenTriggers := make(map[string]bool)
@@ -66,7 +70,7 @@ func (h *Handler) GetSOPs(c *gin.Context) {
 
 		devName := inc.DeviceName
 		if devName == "" {
-			devName = inc.Agent
+			devName = "SYSTEM"
 		}
 		sopName := fmt.Sprintf("Auto-%s jika %s anomali", trig, devName)
 		sopDesc := inc.Evidence
@@ -118,6 +122,9 @@ func (h *Handler) GetSOPs(c *gin.Context) {
 
 // CreateSOP creates a new SOP in PostgreSQL and logs audit event.
 func (h *Handler) CreateSOP(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
 	if h.db == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "database unavailable"})
 		return
@@ -163,6 +170,9 @@ func (h *Handler) CreateSOP(c *gin.Context) {
 
 // PromoteSOP promotes a SOP to ACTIVE and logs audit event.
 func (h *Handler) PromoteSOP(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
 	if h.db == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "database unavailable"})
 		return
@@ -211,6 +221,9 @@ func (h *Handler) PromoteSOP(c *gin.Context) {
 
 // DeleteSOP deletes a SOP and records audit event.
 func (h *Handler) DeleteSOP(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_governance", "access_config") {
+		return
+	}
 	if h.db == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "database unavailable"})
 		return
@@ -230,18 +243,28 @@ func (h *Handler) DeleteSOP(c *gin.Context) {
 }
 
 // ExecuteSOP triggers execution of an active SOP and dispatches NATS event.
+// Axiom Rule #6: Dispatched SOP never auto-resolves an incident; resolution remains locked in PENDING_VERIFICATION
+// until both execution_evidence and post_remediation_evidence are bound.
 func (h *Handler) ExecuteSOP(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "execute_remediation", "approve_hitl", "access_config") {
+		return
+	}
 	if h.db == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "database unavailable"})
 		return
 	}
 	var req struct {
-		Name   string `json:"name"`
-		Target string `json:"target"`
+		Name       string `json:"name"`
+		Target     string `json:"target"`
+		IncidentID string `json:"incident_id"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Nama SOP wajib diisi"})
 		return
+	}
+	target := strings.TrimSpace(req.Target)
+	if target == "" {
+		target = "FLEET-DEFAULT"
 	}
 
 	var sop database.GovernanceSOP
@@ -259,16 +282,36 @@ func (h *Handler) ExecuteSOP(c *gin.Context) {
 			"event_type":  "SOP_EXECUTION",
 			"sop_id":      sop.SopID,
 			"sop_name":    sop.Name,
-			"target":      req.Target,
+			"target":      target,
 			"remediation": sop.Remediation,
-			"timestamp":   time.Now().Format(time.RFC3339),
+			"timestamp":   time.Now().UTC().Format(time.RFC3339),
 		})
 		_ = h.natsConn.Publish("sop.execution.trigger", payload)
 	}
 
-	_ = h.db.Exec(`INSERT INTO ai_audit_trail (event_id, action_executed, llm_response, created_at) VALUES ('SOP_EXECUTED', ?, ?, NOW())`, req.Name, fmt.Sprintf("SOP executed: %s on target %s", sop.Name, req.Target))
+	_ = h.db.Exec(`INSERT INTO ai_audit_trail (event_id, action_executed, llm_response, created_at) VALUES ('SOP_EXECUTED', ?, ?, NOW())`,
+		sop.Name, fmt.Sprintf("SOP dispatched: %s on target %s (Rule #6 state: PENDING_VERIFICATION)", sop.Name, target)).Error
 
-	c.JSON(http.StatusOK, gin.H{"success": true, "message": fmt.Sprintf("SOP '%s' executed successfully", sop.Name)})
+	if incID := strings.TrimSpace(req.IncidentID); incID != "" {
+		evPayload, _ := json.Marshal(gin.H{
+			"incident_id":  incID,
+			"target_asset": target,
+			"action":       sop.Remediation,
+			"sop_name":     sop.Name,
+			"executed_at":  time.Now().UTC().Format(time.RFC3339),
+		})
+		_ = h.db.Exec(`INSERT INTO incident_events (incident_id, event_type, payload, created_at) VALUES (?, 'EXECUTION_EVIDENCE', ?::jsonb, NOW())`,
+			incID, string(evPayload)).Error
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success":      true,
+		"status":       "PENDING_VERIFICATION",
+		"rule6_gate":   "LOCKED_UNTIL_DUAL_EVIDENCE",
+		"sop_name":     sop.Name,
+		"target_asset": target,
+		"message":      fmt.Sprintf("SOP '%s' dikirim ke target %s. Sesuai Rule #6, status tetap PENDING_VERIFICATION hingga post_remediation_evidence tervalidasi.", sop.Name, target),
+	})
 }
 
 var (
