@@ -144,3 +144,20 @@ func TestExtensionAuthRejectsSecurityKeyFallback(t *testing.T) {
 		t.Errorf("Expected valid dedicated OSI_EXT_TOKEN to pass authentication")
 	}
 }
+
+func TestTargetIPAndScheduledTaskValidation(t *testing.T) {
+	if !isValidNetworkTarget("8.8.8.8") || !isValidNetworkTarget("printer.local") {
+		t.Errorf("expected valid network targets to pass")
+	}
+	for _, bad := range []string{"", "-n 1 8.8.8.8", "host;calc", "$(whoami)"} {
+		if isValidNetworkTarget(bad) {
+			t.Errorf("SECURITY REGRESSION: malicious network target %q passed", bad)
+		}
+	}
+	if !isValidIPAddress("192.168.1.10") || isValidIPAddress("192.168.1.10; calc") {
+		t.Errorf("isValidIPAddress validation failed")
+	}
+	if !isAllowedScheduledTaskName(`\OSI-SelfHeal`) || isAllowedScheduledTaskName(`\Microsoft\Windows\Update`) {
+		t.Errorf("isAllowedScheduledTaskName allowlist failed")
+	}
+}

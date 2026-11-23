@@ -509,64 +509,25 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 						return
 					}
 
-					// 2. Validate Execution Token (HMAC & TTL Guard)
-					if executionToken != nil {
-						createdAtStr, ok1 := executionToken["created_at"].(string)
-						ttlSecF, ok2 := executionToken["ttl_sec"].(float64)
-						signature, ok3 := executionToken["signature"].(string)
-
-						if !ok1 || !ok2 || !ok3 {
-							fmt.Printf("[NATS REMEDIATION] Invalid Execution Token format for %s. Dropping.\n", execID)
-							return
-						}
-
-						createdAt, err := time.Parse(time.RFC3339, createdAtStr)
-						if err != nil || time.Since(createdAt).Seconds() > ttlSecF {
-							fmt.Printf("[NATS REMEDIATION] Execution Token EXPIRED for %s. Dropping command to prevent stale execution.\n", execID)
-							return
-						}
-
-						tokenKey := agentHMACKey()
-						if len(tokenKey) == 0 {
-							tokenKey = []byte(os.Getenv("OSI_SECURITY_KEY"))
-							if len(tokenKey) == 0 {
-								tokenKey = []byte("ENTERPRISE_AIOPS_SECRET_KEY_V1")
-							}
-						}
-
-						tokenPayload := map[string]interface{}{
-							"incident_id": executionToken["incident_id"],
-							"version":     executionToken["version"],
-							"created_at":  createdAtStr,
-							"ttl_sec":     executionToken["ttl_sec"],
-						}
-						payloadBytes, _ := json.Marshal(tokenPayload)
-						expectedJson := fmt.Sprintf(`{"created_at": "%s", "incident_id": %v, "ttl_sec": %v, "version": %v}`,
-							createdAtStr, tokenPayload["incident_id"], tokenPayload["ttl_sec"], tokenPayload["version"])
-
-						mac := hmac.New(sha256.New, tokenKey)
-						mac.Write([]byte(expectedJson))
-						expectedSig := hex.EncodeToString(mac.Sum(nil))
-
-						mac2 := hmac.New(sha256.New, tokenKey)
-						mac2.Write(payloadBytes)
-						expectedSig2 := hex.EncodeToString(mac2.Sum(nil))
-
-						if signature != expectedSig && signature != expectedSig2 {
-							fmt.Printf("[NATS REMEDIATION] Execution Token SIGNATURE MISMATCH for %s. Tampering detected! Dropping.\n", execID)
-							if replySubject != "" {
-								failBytes, _ := json.Marshal(map[string]interface{}{
-									"incident_id":  incidentID,
-									"execution_id": execID,
-									"status":       "FAILED",
-									"reason":       "Execution Token signature mismatch",
-								})
-								_ = dashboardNatsConn.Publish(replySubject, failBytes)
-							}
-							return
-						}
-						fmt.Printf("[NATS REMEDIATION] Execution Token VALIDATED for %s.\n", execID)
+					// 2. Validate Execution Token (Fail-Closed: mandatory HMAC & TTL Guard)
+					tokenKey := agentHMACKey()
+					if len(tokenKey) == 0 {
+						tokenKey = []byte(strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")))
 					}
+					if ok, reason := validateRemediationExecutionToken(executionToken, tokenKey); !ok {
+						fmt.Printf("[NATS REMEDIATION] REJECTED %s: %s\n", execID, reason)
+						if replySubject != "" && dashboardNatsConn != nil {
+							failBytes, _ := json.Marshal(map[string]interface{}{
+								"incident_id":  incidentID,
+								"execution_id": execID,
+								"status":       "FAILED",
+								"reason":       reason,
+							})
+							_ = dashboardNatsConn.Publish(replySubject, failBytes)
+						}
+						return
+					}
+					fmt.Printf("[NATS REMEDIATION] Execution Token VALIDATED for %s.\n", execID)
 
 					// 3. Resolve Target IP & Site ID
 					var targetIP string
@@ -617,7 +578,19 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 					}
 					secretKey := agentHMACKey()
 					if len(secretKey) == 0 {
+						secretKey = []byte(strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")))
+					}
+					if len(secretKey) == 0 {
 						fmt.Printf("[NATS REMEDIATION SECURITY] Aborting command '%s' for %s: agent signing key is not configured\n", action, targetPC)
+						if replySubject != "" && dashboardNatsConn != nil {
+							failBytes, _ := json.Marshal(map[string]interface{}{
+								"incident_id":  incidentID,
+								"execution_id": execID,
+								"status":       "FAILED",
+								"reason":       "Agent signing key unavailable",
+							})
+							_ = dashboardNatsConn.Publish(replySubject, failBytes)
+						}
 						return
 					}
 					if !security.ValidExecutionIDRegex.MatchString(strings.TrimSpace(execID)) {
@@ -792,6 +765,9 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 
 				secretKey := agentHMACKey()
 				if len(secretKey) == 0 {
+					secretKey = []byte(strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")))
+				}
+				if len(secretKey) == 0 {
 					fmt.Printf("[NATS ROLLBACK SECURITY] Aborting ROLLBACK for %s: agent signing key is not configured\n", targetPC)
 					return
 				}
@@ -869,4 +845,46 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 			}
 		}
 	}()
+}
+
+// validateRemediationExecutionToken verifies mandatory HMAC-signed execution tokens fail-closed.
+func validateRemediationExecutionToken(executionToken map[string]interface{}, tokenKey []byte) (bool, string) {
+	if executionToken == nil {
+		return false, "Missing mandatory Execution Token"
+	}
+	if len(tokenKey) == 0 {
+		return false, "Security key unavailable"
+	}
+	createdAtStr, ok1 := executionToken["created_at"].(string)
+	ttlSecF, ok2 := executionToken["ttl_sec"].(float64)
+	signature, ok3 := executionToken["signature"].(string)
+	if !ok1 || !ok2 || !ok3 || ttlSecF <= 0 {
+		return false, "Invalid Execution Token format"
+	}
+	createdAt, err := time.Parse(time.RFC3339, createdAtStr)
+	if err != nil || time.Since(createdAt).Seconds() > ttlSecF {
+		return false, "Execution Token EXPIRED"
+	}
+	tokenPayload := map[string]interface{}{
+		"incident_id": executionToken["incident_id"],
+		"version":     executionToken["version"],
+		"created_at":  createdAtStr,
+		"ttl_sec":     executionToken["ttl_sec"],
+	}
+	payloadBytes, _ := json.Marshal(tokenPayload)
+	expectedJson := fmt.Sprintf(`{"created_at": "%s", "incident_id": %v, "ttl_sec": %v, "version": %v}`,
+		createdAtStr, tokenPayload["incident_id"], tokenPayload["ttl_sec"], tokenPayload["version"])
+
+	mac := hmac.New(sha256.New, tokenKey)
+	mac.Write([]byte(expectedJson))
+	expectedSig := hex.EncodeToString(mac.Sum(nil))
+
+	mac2 := hmac.New(sha256.New, tokenKey)
+	mac2.Write(payloadBytes)
+	expectedSig2 := hex.EncodeToString(mac2.Sum(nil))
+
+	if !hmac.Equal([]byte(signature), []byte(expectedSig)) && !hmac.Equal([]byte(signature), []byte(expectedSig2)) {
+		return false, "Execution Token signature mismatch"
+	}
+	return true, ""
 }
