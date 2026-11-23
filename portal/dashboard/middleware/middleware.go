@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -44,6 +45,7 @@ var publicExact = map[string]string{
 	"/api/jarvis/health":   "jarvis voice liveness probe (owner: jarvis)",
 	"/api/ai_command":      "portal guest ai assistant (owner: portal)",
 	"/api/auth/login":      "credential exchange (owner: auth)",
+	"/api/auth/refresh":    "sliding session token refresh (owner: auth)",
 }
 
 // publicPrefixes: static assets only.
@@ -81,6 +83,16 @@ func wsBearerFromSubprotocol(c *gin.Context) string {
 		return strings.TrimSpace(parts[1])
 	}
 	return ""
+}
+
+// IsMFAEnrollmentAllowedPath reports whether a scoped MFA-enrollment token may access the given route.
+func IsMFAEnrollmentAllowedPath(path string) bool {
+	switch path {
+	case "/api/auth/mfa/setup", "/api/auth/mfa/enable", "/api/auth/mfa/status", "/api/auth/verify", "/api/auth/logout":
+		return true
+	default:
+		return false
+	}
 }
 
 // CORSMiddleware handles CORS configuration.
@@ -151,13 +163,20 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 		}
 
 		// Check API Key (header only; [WS-1/S-04] ?api_key= removed so keys never reach logs/history)
-		apiKey := c.GetHeader("X-API-Key")
+		apiKey := strings.TrimSpace(c.GetHeader("X-API-Key"))
 		if apiKey != "" && db != nil {
+			if redisClient != nil {
+				if isBlacklisted, err := redisClient.Exists(c.Request.Context(), "blacklist:token:"+apiKey).Result(); err == nil && isBlacklisted > 0 {
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "API token has been revoked"})
+					c.Abort()
+					return
+				}
+			}
 			var dbUser struct {
 				Username string `gorm:"column:username"`
 				RoleName string `gorm:"column:role_name"`
 			}
-			if err := db.Table("rbac_users").Where("api_token = ?", apiKey).First(&dbUser).Error; err == nil {
+			if err := db.Table("rbac_users").Where("api_token = ? AND api_token != ''", apiKey).First(&dbUser).Error; err == nil {
 				c.Set("user", dbUser.Username)
 				c.Set("username", dbUser.Username)
 				c.Set("role", dbUser.RoleName)
@@ -191,12 +210,13 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 				c.Abort()
 				return
 			}
-			token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+			keyFunc := func(token *jwt.Token) (interface{}, error) {
 				if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 					return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 				}
 				return secret, nil
-			})
+			}
+			token, err := jwt.Parse(tokenString, keyFunc)
 
 			if err == nil && token.Valid {
 				if claims, ok := token.Claims.(jwt.MapClaims); ok {
@@ -207,8 +227,32 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 							return
 						}
 					}
+					if mfaOnly, ok := claims["mfa_enroll_only"].(bool); ok && mfaOnly {
+						c.Set("mfa_enroll_only", true)
+						if !IsMFAEnrollmentAllowedPath(path) {
+							c.JSON(http.StatusForbidden, gin.H{
+								"error":                   "MFA enrollment required",
+								"message":                 "Akun Anda wajib menyelesaikan aktivasi 2FA (TOTP) sebelum mengakses dashboard.",
+								"mfa_enrollment_required": true,
+							})
+							c.Abort()
+							return
+						}
+					}
 					userID, _ := claims["user_id"].(string)
 					role, _ := claims["role"].(string)
+
+					if redisClient != nil && userID != "" {
+						if rbStr, err := redisClient.Get(c.Request.Context(), "revoked_before:user:"+userID).Result(); err == nil && rbStr != "" {
+							if revokedBeforeNs, parseErr := strconv.ParseInt(strings.TrimSpace(rbStr), 10, 64); parseErr == nil {
+								if IsTokenRevokedByTimestamp(claims, revokedBeforeNs) {
+									c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Session has been revoked"})
+									c.Abort()
+									return
+								}
+							}
+						}
+					}
 
 					var count int64
 					if db != nil {
@@ -225,6 +269,9 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 						c.Set("user", userID)
 						c.Set("username", userID)
 						c.Set("role", role)
+						if expFloat, ok := claims["exp"].(float64); ok {
+							c.Set("token_exp", int64(expFloat))
+						}
 						c.Next()
 						return
 					}
@@ -232,17 +279,7 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 			}
 		}
 
-		// Allow interactive browser voice queries / duplex stream to proceed with operator role
-		// when session token is not yet attached, while preserving full RBAC when authenticated above.
-		if path == "/api/jarvis/voice/query" || path == "/api/jarvis/voice/config" || path == "/api/jarvis/voice/duplex" {
-			c.Set("user", "voice_operator")
-			c.Set("username", "voice_operator")
-			c.Set("role", "noc_operator")
-			c.Next()
-			return
-		}
-
-		// Enforce auth fallback
+		// Enforce auth fallback — never mint unauthenticated operator credentials
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Authorization required"})
 		c.Abort()
 	}
@@ -257,7 +294,7 @@ func CSRFMiddleware() gin.HandlerFunc {
 		if c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "DELETE" || c.Request.Method == "PATCH" {
 			path := c.Request.URL.Path
 			// IsPublicPath covers publicExact, deviceIngestExact, and /static/.
-			if IsPublicPath(path) || path == "/api/jarvis/voice/query" || path == "/api/jarvis/voice/config" {
+			if IsPublicPath(path) {
 				c.Next()
 				return
 			}
@@ -281,20 +318,29 @@ func CSRFMiddleware() gin.HandlerFunc {
 	}
 }
 
-// CheckPermission checks if a given role has permissions for a key
+// CheckPermission checks if a given role has permissions for a key.
+// Note: superadmin and admin hold implicit full access; all other roles
+// (including noc_engineering) are evaluated against rbac_policies in DB.
 func CheckPermission(db *gorm.DB, role string, permissionKey string) bool {
-	if role == "admin" || role == "superadmin" || role == "noc_engineering" {
+	normRole := strings.ToLower(strings.TrimSpace(role))
+	if normRole == "admin" || normRole == "superadmin" {
 		return true
 	}
-	if db == nil {
+	if db == nil || db.Config == nil || normRole == "" {
 		return false
 	}
 
 	var permissionsRaw []byte
-	err := db.Table("rbac_policies").Where("role_name = ?", role).Select("permissions").Row().Scan(&permissionsRaw)
+	err := db.Table("rbac_policies").Where("role_name = ?", normRole).Select("permissions").Row().Scan(&permissionsRaw)
 	if err != nil {
 		return false
 	}
+	return EvaluatePermissionsJSON(permissionsRaw, permissionKey)
+}
+
+// EvaluatePermissionsJSON evaluates a serialized permissions JSON object against a key.
+// Exported for pure unit testing without requiring a live database connection.
+func EvaluatePermissionsJSON(permissionsRaw []byte, permissionKey string) bool {
 	var perms map[string]interface{}
 	if err := json.Unmarshal(permissionsRaw, &perms); err != nil {
 		return false
@@ -306,4 +352,31 @@ func CheckPermission(db *gorm.DB, role string, permissionKey string) bool {
 		return val
 	}
 	return false
+}
+
+// IsTokenRevokedByTimestamp reports whether JWT claims were issued at or before
+// a mass-revocation nanosecond timestamp stored in Redis ("revoked_before:user:<id>").
+func IsTokenRevokedByTimestamp(claims jwt.MapClaims, revokedBeforeNs int64) bool {
+	if revokedBeforeNs <= 0 {
+		return false
+	}
+	if iatNsRaw, exists := claims["iat_ns"]; exists {
+		switch v := iatNsRaw.(type) {
+		case string:
+			if ns, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+				return ns <= revokedBeforeNs
+			}
+		case int64:
+			return v <= revokedBeforeNs
+		case float64:
+			return int64(v) <= revokedBeforeNs
+		}
+	}
+	if iatRaw, ok := claims["iat"].(float64); ok {
+		return int64(iatRaw)*1_000_000_000 <= revokedBeforeNs
+	}
+	if iatInt, ok := claims["iat"].(int64); ok {
+		return iatInt*1_000_000_000 <= revokedBeforeNs
+	}
+	return true
 }
