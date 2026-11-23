@@ -87,9 +87,12 @@ def _resolve_bash_command(intent: str, solution_text: str) -> str:
     except Exception:
         logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
-    # 4. Fallback: wrap solution sebagai comment agar tidak di-execute
-    safe = solution_text.replace("`", "'").replace("$", "\\$")
-    return f"# [MANUAL REVIEW REQUIRED — command belum divalidasi]\n# {safe}"
+    # 4. Fallback: wrap EVERY line of solution as a bash comment to prevent newline command breakout
+    safe = str(solution_text or "").replace("`", "'").replace("$", "\\$").replace("\r\n", "\n").replace("\r", "\n")
+    commented_lines = "\n".join(f"# {line.strip()}" for line in safe.split("\n") if line.strip())
+    if not commented_lines:
+        commented_lines = "# (empty solution)"
+    return f"# [MANUAL REVIEW REQUIRED — command belum divalidasi]\n{commented_lines}"
 
 
 def _compute_content_hash(intent: str, root_cause: str, solution: str) -> str:

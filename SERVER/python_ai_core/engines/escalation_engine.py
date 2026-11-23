@@ -115,24 +115,47 @@ class AutoEscalationEngine:
     # ──────────────────────────────────────────────────────────
     # EVALUATE SINGLE INCIDENT
     # ──────────────────────────────────────────────────────────
+    @staticmethod
+    def _to_utc_aware(dt: Optional[datetime]) -> Optional[datetime]:
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
     async def _evaluate_incident(
         self, conn, inc_id, site_id, pc_name, severity, status,
         owner_id, esc_level, created_at, acked_at, sla_deadline, age_sec
     ):
         fired = False
+        new_level_fired = esc_level
+        now_utc = datetime.now(timezone.utc)
+        deadline_utc = self._to_utc_aware(sla_deadline)
 
-        # ── RULE 1: No ACK within 15 minutes ──────────────────
-        if acked_at is None and age_sec >= 900 and esc_level < 1:
+        # Evaluate highest-priority escalation rule first via mutually exclusive if/elif
+        # so a single scan cycle fires exactly ONE escalation transition.
+        if deadline_utc and deadline_utc < now_utc and severity not in ('CRITICAL',) and esc_level < 3:
+            # ── RULE 4: SLA Breach (Highest Priority) ────────────
             await self._escalate(
                 conn, inc_id, site_id, pc_name, severity, status, owner_id,
-                new_level=1,
-                action="NOTIFY_TELEGRAM",
-                reason=f"No ACK after {age_sec // 60} min (threshold: 15 min)"
+                new_level=3,
+                action="FORCE_CRITICAL",
+                reason=f"SLA breached: deadline was {deadline_utc.isoformat()}"
             )
             fired = True
-
-        # ── RULE 2: No response within 30 minutes ─────────────
-        if acked_at is None and age_sec >= 1800 and esc_level < 2:
+            new_level_fired = 3
+        elif age_sec >= 3600 and esc_level < 3:
+            # ── RULE 3: Unresolved after 60 minutes ──────────────
+            await self._escalate(
+                conn, inc_id, site_id, pc_name, severity, status, owner_id,
+                new_level=3,
+                action="ALERT_DASHBOARD",
+                reason=f"Unresolved after {age_sec // 60} min (threshold: 60 min)"
+            )
+            fired = True
+            new_level_fired = 3
+        elif acked_at is None and age_sec >= 1800 and esc_level < 2:
+            # ── RULE 2: No response within 30 minutes ────────────
             best_op = self._find_available_operator(conn, site_id, severity, exclude=owner_id)
             await self._escalate(
                 conn, inc_id, site_id, pc_name, severity, status, owner_id,
@@ -142,33 +165,22 @@ class AutoEscalationEngine:
                 new_owner=best_op
             )
             fired = True
-
-        # ── RULE 3: Unresolved after 60 minutes ───────────────
-        if age_sec >= 3600 and esc_level < 3:
+            new_level_fired = 2
+        elif acked_at is None and age_sec >= 900 and esc_level < 1:
+            # ── RULE 1: No ACK within 15 minutes ─────────────────
             await self._escalate(
                 conn, inc_id, site_id, pc_name, severity, status, owner_id,
-                new_level=3,
-                action="ALERT_DASHBOARD",
-                reason=f"Unresolved after {age_sec // 60} min (threshold: 60 min)"
+                new_level=1,
+                action="NOTIFY_TELEGRAM",
+                reason=f"No ACK after {age_sec // 60} min (threshold: 15 min)"
             )
             fired = True
-
-        # ── RULE 4: SLA Breach ────────────────────────────────
-        if sla_deadline:
-            now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
-            if sla_deadline < now_utc and severity not in ('CRITICAL',) and esc_level < 3:
-                await self._escalate(
-                    conn, inc_id, site_id, pc_name, severity, status, owner_id,
-                    new_level=3,
-                    action="FORCE_CRITICAL",
-                    reason=f"SLA breached: deadline was {sla_deadline}"
-                )
-                fired = True
+            new_level_fired = 1
 
         if fired:
             logger.info(
                 "[ESCALATION ENGINE] Incident #%d escalated | age=%ds | level=%d | site=%s",
-                inc_id, age_sec, esc_level + 1, site_id
+                inc_id, age_sec, new_level_fired, site_id
             )
         return fired
 
