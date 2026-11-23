@@ -86,6 +86,11 @@
               Notify.toast('🛡️ Kebijakan Keamanan MFA', 'Role Anda mewajibkan 2FA. Silakan aktifkan Authenticator TOTP di RBAC > Profile Settings.', 'warn', 6000);
             }
           }
+          window.__mfaEnrollmentLocked = Boolean(data.mfa_enrollment_required);
+          if (!data.mfa_enrollment_required) {
+            const mfaBanner = document.getElementById('mfa-enrollment-lock-banner');
+            if (mfaBanner) mfaBanner.remove();
+          }
           if (window.loadUserProfile) loadUserProfile();
           if (window.applyDashboardSettings) applyDashboardSettings();
           if (window.updateRbacUi && window.currentUserRole) updateRbacUi(window.currentUserRole);
