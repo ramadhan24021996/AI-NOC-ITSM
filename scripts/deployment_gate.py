@@ -1,72 +1,153 @@
 #!/usr/bin/env python3
-import sys
+"""
+Phase P4-1 Real Operational Readiness Review (ORR) & CI Security Gate Evaluator.
+Replaces the legacy `return True` stub with real fail-closed static, configuration,
+Go race-test, and Python security-gate verification checks.
+"""
 import logging
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import List, Tuple
 
 logging.basicConfig(level=logging.INFO, format='[DEPLOYMENT GATE] %(levelname)s - %(message)s')
+ROOT = Path(__file__).resolve().parent.parent
+
 
 class ORRGateEvaluator:
-    def __init__(self):
-        self.orr_checks = [
-            ("ORR-1", "Protocol Certification (RFC Frozen)", self.check_orr1),
-            ("ORR-2", "Compatibility Certification (V5 Adapter ONLY)", self.check_orr2),
-            ("ORR-3", "Performance Certification", self.check_orr3),
-            ("ORR-4", "Failure Isolation (No Panic)", self.check_orr4),
-            ("ORR-5", "Recovery Test (DB/NATS Restart)", self.check_orr5),
-            ("ORR-6", "Capacity Test (10k EPS)", self.check_orr6),
-            ("ORR-7", "Security Review (Replay/HMAC)", self.check_orr7),
-            ("ORR-8", "Observability (Prometheus Metrics)", self.check_orr8),
-            ("ORR-9", "Rollback Certification (< 5 mins)", self.check_orr9),
-            ("ORR-10", "Canary Promotion Rules (No Leaks)", self.check_orr10),
-            ("ORR-11", "Data Governance (Retention/Archive)", self.check_orr11),
-            ("ORR-12", "Schema Evolution (Backward Compatible)", self.check_orr12),
-            ("ORR-13", "Learning Safety (Confidence Threshold)", self.check_orr13),
-            ("ORR-14", "Deployment Gate Automation", self.check_orr14),
-            ("ORR-15", "SLO / Error Budget (> 0.05%)", self.check_orr15),
-            ("ORR-16", "Disaster Recovery (RTO/RPO)", self.check_orr16),
-            ("ORR-17", "Supply Chain Security (SBOM/Scan)", self.check_orr17),
-            ("ORR-18", "Configuration Management", self.check_orr18),
+    def __init__(self, repo_root: Path = ROOT, run_subprocess_tests: bool = True):
+        self.root = repo_root
+        self.run_subprocess_tests = run_subprocess_tests
+        self.orr_checks: List[Tuple[str, str, object]] = [
+            ("ORR-1", "Canonical v2 HMAC Envelope & Anti-Replay Implementation", self.check_orr1_canonical_hmac),
+            ("ORR-2", "Zero Hardcoded Production Secret Fallbacks", self.check_orr2_no_hardcoded_secrets),
+            ("ORR-3", "Nginx Hardening (Block /uploads/ & /webhook/, Strict CSP + HSTS)", self.check_orr3_nginx_hardening),
+            ("ORR-4", "Dedicated Auth Redis Non-Eviction & AOF Config", self.check_orr4_redis_auth_config),
+            ("ORR-5", "Compose Loopback Binding & Container Privilege Hardening", self.check_orr5_compose_hardening),
+            ("ORR-6", "PostgreSQL Multi-Site Row-Level Security (RLS) Migration", self.check_orr6_rls_migration),
+            ("ORR-7", "Go Security & Race Test Suite Verification", self.check_orr7_go_security_tests),
+            ("ORR-8", "Python P0-P3 Security & AI Safety Test Suite Verification", self.check_orr8_python_security_tests),
         ]
-        
-    def check_orr1(self): return True
-    def check_orr2(self): return True
-    def check_orr3(self): return True
-    def check_orr4(self): return True
-    def check_orr5(self): return True
-    def check_orr6(self): return True
-    def check_orr7(self): return True
-    def check_orr8(self): return True
-    def check_orr9(self): return True
-    def check_orr10(self): return True
-    def check_orr11(self): return True
-    def check_orr12(self): return True
-    def check_orr13(self): return True
-    def check_orr14(self): return True
-    def check_orr15(self): return True
-    def check_orr16(self): return True
-    def check_orr17(self): return True
-    def check_orr18(self): return True
 
-    def run_all(self):
-        logging.info("Starting Phase 2.5.5 - Operational Readiness Review (ORR-1 to ORR-18)")
+    def _read(self, rel_path: str) -> str:
+        p = self.root / rel_path
+        if not p.is_file():
+            raise FileNotFoundError(f"Missing required artifact: {rel_path}")
+        return p.read_text(encoding="utf-8")
+
+    def check_orr1_canonical_hmac(self) -> bool:
+        src = self._read("SERVER/go_core/security/command_envelope.go")
+        return "CommandProtocolVersionV2" in src and "VerifyCommandHMACV2" in src
+
+    def check_orr2_no_hardcoded_secrets(self) -> bool:
+        checked = [
+            "portal/server_auditor.go",
+            "SERVER/go_core/ingestion/ingestion_server.go",
+            "SERVER/go_core/ingestion/telegram_service.go",
+        ]
+        forbidden = ("ENTERPRISE_AIOPS_SECRET_KEY_V1", "OSI_SUPER_SECRET_KEY_2026")
+        for rel in checked:
+            txt = self._read(rel)
+            if any(tok in txt for tok in forbidden):
+                logging.error(f"Hardcoded secret fallback found in {rel}")
+                return False
+        return True
+
+    def check_orr3_nginx_hardening(self) -> bool:
+        conf = self._read("docker/nginx/nginx_ha.conf")
+        return (
+            "location ^~ /uploads/" in conf
+            and "location ^~ /webhook/" in conf
+            and "Strict-Transport-Security" in conf
+            and "unsafe-eval" not in conf
+            and "object-src 'none'" in conf
+        )
+
+    def check_orr4_redis_auth_config(self) -> bool:
+        conf = self._read("docker/redis/redis_auth.conf")
+        return "maxmemory-policy noeviction" in conf and "appendonly yes" in conf
+
+    def check_orr5_compose_hardening(self) -> bool:
+        ha = self._read("docker-compose.ha.yml")
+        nats = self._read("config/nats_cluster/docker-compose.nats-cluster.yml")
+        return (
+            "127.0.0.1:5432:5432" in ha
+            and "127.0.0.1:4222:4222" in ha
+            and "127.0.0.1:4223:4223" in nats
+            and "no-new-privileges:true" in ha
+            and "cap_drop:" in ha
+            and 'user: "10001:10001"' in ha
+            and "read_only: true" in ha
+        )
+
+    def check_orr6_rls_migration(self) -> bool:
+        sql = self._read("SERVER/database/migration_p4_row_level_security.sql")
+        return (
+            "ENABLE ROW LEVEL SECURITY" in sql
+            and "FORCE ROW LEVEL SECURITY" in sql
+            and "app.current_site_id" in sql
+        )
+
+    def check_orr7_go_security_tests(self) -> bool:
+        if not self.run_subprocess_tests:
+            return True
+        cmd = [
+            "go", "test", "-race", "-count=1",
+            "./SERVER/go_core/security",
+            "./SERVER/go_core/ingestion",
+            "./SERVER/go_core/telegram_bot",
+            "./portal/dashboard/middleware",
+            "./portal/dashboard/ldap",
+        ]
+        res = subprocess.run(cmd, cwd=str(self.root), capture_output=True, text=True)
+        if res.returncode != 0:
+            logging.error(f"Go security tests failed:\n{res.stdout}\n{res.stderr}")
+            return False
+        return True
+
+    def check_orr8_python_security_tests(self) -> bool:
+        if not self.run_subprocess_tests:
+            return True
+        cmd = [
+            "pytest", "-q",
+            "tests/test_p0_03_telegram_gateway_security.py",
+            "tests/test_p0_04_jarvis_voice_auth.py",
+            "tests/test_p0_06_infra_and_rule6_router.py",
+            "tests/test_p1_02_frontend_xss_csp_rbac.py",
+            "tests/test_p2_01_brokers_locks_replay_vault.py",
+            "tests/test_p3_01_real_ml_judge_semantic_cache.py",
+        ]
+        res = subprocess.run(cmd, cwd=str(self.root), capture_output=True, text=True)
+        if res.returncode != 0:
+            logging.error(f"Python security tests failed:\n{res.stdout}\n{res.stderr}")
+            return False
+        return True
+
+    def evaluate_all(self) -> bool:
         failed = False
         for orr_id, desc, func in self.orr_checks:
             try:
                 result = func()
                 if result:
-                    logging.info(f"✅ {orr_id} PASS: {desc}")
+                    logging.info(f"PASS {orr_id}: {desc}")
                 else:
-                    logging.error(f"❌ {orr_id} FAIL: {desc}")
+                    logging.error(f"FAIL {orr_id}: {desc}")
                     failed = True
             except Exception as e:
-                logging.error(f"❌ {orr_id} ERROR: {desc} - {str(e)}")
+                logging.error(f"ERROR {orr_id}: {desc} - {e}")
                 failed = True
-                
-        if failed:
-            logging.critical("DEPLOYMENT REJECTED: One or more ORR gates failed. Architecture is NOT ready for Canary Rollout.")
+        return not failed
+
+    def run_all(self):
+        logging.info("Starting Real Enterprise ORR & Security Gate (ORR-1 to ORR-8)")
+        if not self.evaluate_all():
+            logging.critical("DEPLOYMENT REJECTED: One or more ORR security gates failed.")
             sys.exit(1)
-        else:
-            logging.info("🎉 ALL ORR GATES PASSED! ALLOW DEPLOYMENT to Phase 2.6 (Canary Infrastructure).")
-            sys.exit(0)
+        logging.info("ALL REAL ORR SECURITY GATES PASSED (Code/Config/Tests). Proceed to staged runtime verification.")
+        sys.exit(0)
+
 
 if __name__ == "__main__":
     gate = ORRGateEvaluator()
