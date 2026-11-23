@@ -88,7 +88,8 @@ var EvidenceDAGEngine = {
 
       if (insight) insight.style.display = 'block';
       if (insightTxt) {
-        insightTxt.innerHTML = `Incident <b>${id}</b> Trace Audit. Terdeteksi ${res.node_count} nodes & ${res.edge_count} edges. Klik salah satu node untuk menampilkan detail evidence.`;
+        const esc = window._esc || (s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+        insightTxt.innerHTML = `Incident <b>${esc(id)}</b> Trace Audit. Terdeteksi ${Number(res.node_count) || 0} nodes &amp; ${Number(res.edge_count) || 0} edges. Klik salah satu node untuk menampilkan detail evidence.`;
       }
     } catch (err) {
       console.error(err);
@@ -101,20 +102,21 @@ var EvidenceDAGEngine = {
     const node = this._rawNodes.find(n => n.node_id === nodeId);
     if (!node) return;
 
-    const contentSafe = node.content.replace(/`/g, '\\`').replace(/\\n/g, '<br/>');
+    const esc = window._esc || (s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    const contentSafe = esc(node.content).replace(/\r?\n/g, '<br/>');
     const modalContent = `
   <div style="font-size:12px;color:var(--txt2)">
-    <p><b>Node ID:</b> <span class="tag tag-gray">${node.node_id}</span></p>
-    <p><b>Source:</b> <span class="tag tag-blue">${node.source}</span></p>
-    <p><b>Event Type:</b> <span class="tag tag-orange">${node.event_type}</span></p>
-    <p><b>Actor:</b> <span class="tag tag-green">${node.actor}</span></p>
-    <p><b>Timestamp:</b> <span style="color:var(--txt)">${node.timestamp}</span></p>
+    <p><b>Node ID:</b> <span class="tag tag-gray">${esc(node.node_id)}</span></p>
+    <p><b>Source:</b> <span class="tag tag-blue">${esc(node.source)}</span></p>
+    <p><b>Event Type:</b> <span class="tag tag-orange">${esc(node.event_type)}</span></p>
+    <p><b>Actor:</b> <span class="tag tag-green">${esc(node.actor)}</span></p>
+    <p><b>Timestamp:</b> <span style="color:var(--txt)">${esc(node.timestamp)}</span></p>
     <div style="margin-top:10px;padding:10px;background:rgba(0,0,0,0.3);border:1px solid var(--bd);border-radius:4px;word-break:break-all;font-family:monospace;max-height:200px;overflow-y:auto">
       <b>Payload/Content:</b><br/>${contentSafe}
     </div>
   </div>
 `;
-    Modal.show('🔍 Inspect Evidence Node', modalContent, [{ label: 'Close', cls: 'btn-secondary', fn: 'Modal.close()' }]);
+    Modal.show('🔍 Inspect Evidence Node', modalContent, [{ label: 'Close', cls: 'btn-secondary', fn: () => Modal.close() }]);
 
     this._renderGraph();
   },
@@ -137,6 +139,9 @@ var EvidenceDAGEngine = {
       nodeCoords[n.node_id] = { x, y };
     });
 
+    const esc = window._esc || (s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    const jsAttr = window._jsAttr || (s => esc(JSON.stringify(String(s || ''))));
+
     edgesEl.innerHTML = edges.map(e => {
       const fn = nodeCoords[e.from];
       const tn = nodeCoords[e.to];
@@ -152,7 +157,7 @@ var EvidenceDAGEngine = {
       <line x1="${fn.x}" y1="${fn.y}" x2="${tn.x}" y2="${tn.y}" stroke="${strokeColor}" stroke-width="2" opacity="0.85" marker-end="url(#evidence-arrowhead)" stroke-dasharray="6,4">
         <animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1.2s" repeatCount="indefinite"/>
       </line>
-      <text x="${(fn.x + tn.x) / 2}" y="${(fn.y + tn.y) / 2 - 7}" font-size="8.5" font-family="Inter,sans-serif" font-weight="700" fill="var(--txt1)" text-anchor="middle">${e.label || ''}</text>
+      <text x="${(fn.x + tn.x) / 2}" y="${(fn.y + tn.y) / 2 - 7}" font-size="8.5" font-family="Inter,sans-serif" font-weight="700" fill="var(--txt1)" text-anchor="middle">${esc(e.label || '')}</text>
     </g>
   `;
     }).join('');
@@ -183,14 +188,15 @@ var EvidenceDAGEngine = {
         stroke = '#f43f5e';
       }
 
-      const shortContent = n.content.length > 15 ? n.content.slice(0, 15) + '...' : n.content;
+      const rawContent = String(n.content || '');
+      const shortContent = rawContent.length > 15 ? rawContent.slice(0, 15) + '...' : rawContent;
 
       return `
-    <g class="dag-node ${isSelected ? 'selected' : ''}" transform="translate(${coords.x},${coords.y})" style="cursor:pointer;" onclick="EvidenceDAGEngine.selectNode('${n.node_id}')" title="[${n.source}] ${n.event_type}">
+    <g class="dag-node ${isSelected ? 'selected' : ''}" transform="translate(${coords.x},${coords.y})" style="cursor:pointer;" onclick="EvidenceDAGEngine.selectNode(${jsAttr(n.node_id)})" title="[${esc(n.source)}] ${esc(n.event_type)}">
       <rect x="-60" y="-25" width="120" height="50" rx="8" fill="${color}" stroke="${stroke}" stroke-width="${isSelected ? 3.0 : 1.8}" opacity="0.95" ${isSelected ? 'filter="url(#evidence-glow)"' : ''} />
-      <text text-anchor="middle" dy="-10" font-size="7.5" font-family="Inter,sans-serif" font-weight="700" fill="white">${n.event_type}</text>
-      <text text-anchor="middle" dy="3" font-size="7.0" font-family="Inter,sans-serif" fill="var(--txt2)">${shortContent}</text>
-      <text text-anchor="middle" dy="14" font-size="6.5" font-family="Inter,sans-serif" font-style="italic" fill="var(--txt3)">${n.actor} | ${n.timestamp ? n.timestamp.slice(11, 19) : ''}</text>
+      <text text-anchor="middle" dy="-10" font-size="7.5" font-family="Inter,sans-serif" font-weight="700" fill="white">${esc(n.event_type)}</text>
+      <text text-anchor="middle" dy="3" font-size="7.0" font-family="Inter,sans-serif" fill="var(--txt2)">${esc(shortContent)}</text>
+      <text text-anchor="middle" dy="14" font-size="6.5" font-family="Inter,sans-serif" font-style="italic" fill="var(--txt3)">${esc(n.actor)} | ${esc(n.timestamp ? String(n.timestamp).slice(11, 19) : '')}</text>
     </g>
   `;
     }).join('');

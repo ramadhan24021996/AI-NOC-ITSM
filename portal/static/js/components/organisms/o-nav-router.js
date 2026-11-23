@@ -12,24 +12,23 @@
         }
         this.active = id;
 
-        const r = (window.currentUserRole || 'superadmin').toLowerCase();
-        let allowed = ['all'];
-        if (r !== 'superadmin') {
+        const r = String(window.currentUserRole || '').trim().toLowerCase();
+        let allowed = [];
+        if (r === 'superadmin' || r === 'admin') {
+          allowed = ['all'];
+        } else if (r !== '') {
           if (window.currentUserSettings) {
             try {
               const settings = typeof window.currentUserSettings === 'string' ? JSON.parse(window.currentUserSettings) : window.currentUserSettings;
-              if (settings.visible_panels && Array.isArray(settings.visible_panels) && settings.visible_panels.length > 0) {
-                allowed = settings.visible_panels;
+              if (settings && Array.isArray(settings.visible_panels) && settings.visible_panels.length > 0) {
+                allowed = settings.visible_panels.slice();
               }
             } catch(e) {}
           }
-        }
-        if (!allowed.includes('all') && !allowed.includes('overview') && !allowed.includes('dashboard')) {
-          allowed.push('overview');
-          allowed.push('dashboard');
-        }
-        if (!allowed.includes('all') && !allowed.includes('ai_lifecycle_topology')) {
-          allowed.push('ai_lifecycle_topology');
+          if (!allowed.includes('overview') && !allowed.includes('dashboard')) {
+            allowed.push('overview');
+            allowed.push('dashboard');
+          }
         }
         const hasAll = allowed.includes('all');
         const isOverviewAlias = (id === 'overview' && allowed.includes('dashboard')) || (id === 'dashboard' && (allowed.includes('overview') || allowed.includes('dashboard')));
@@ -65,7 +64,7 @@
           incident: '<i class="fa-solid fa-triangle-exclamation" style="color:var(--red);margin-right:8px"></i> Incident Triage', rca: '<i class="fa-solid fa-microscope" style="color:var(--blue);margin-right:8px"></i> Ground Truth & RCA', unified_dag: '<i class="fa-solid fa-diagram-project" style="color:var(--purple);margin-right:8px"></i> Unified Graphs',
           pchealth: '<i class="fa-solid fa-desktop" style="color:var(--blue);margin-right:8px"></i> PC Health', printer: '<i class="fa-solid fa-print" style="color:var(--blue);margin-right:8px"></i> Printer Status', fleet: '<i class="fa-solid fa-cubes" style="color:var(--blue);margin-right:8px"></i> Fleet Management',
           storage: '<i class="fa-solid fa-database" style="color:var(--blue);margin-right:8px"></i> Storage', ai: '<i class="fa-solid fa-robot" style="color:var(--pink);margin-right:8px"></i> AI Panel', training: '<i class="fa-solid fa-graduation-cap" style="color:var(--blue);margin-right:8px"></i> Training Feedback',
-          smart_stream: '<i class="fa-solid fa-bolt-lightning" style="color:var(--yellow);margin-right:8px"></i> Smart Incident Stream',
+          smart_stream: '<i class="fa-solid fa-bolt-lightning" style="color:var(--orange2);margin-right:8px"></i> Smart Incident Stream',
           logs: '<i class="fa-solid fa-terminal" style="color:var(--blue);margin-right:8px"></i> Live Logs', gov: '<i class="fa-solid fa-scroll" style="color:var(--blue);margin-right:8px"></i> Governance', sop: '<i class="fa-solid fa-file-invoice" style="color:var(--orange);margin-right:8px"></i> SOP Lifecycle', models: '<i class="fa-solid fa-gears" style="color:var(--blue);margin-right:8px"></i> Model Config',
           activity: '<i class="fa-solid fa-user-check" style="color:var(--blue);margin-right:8px"></i> User Activity & Browser Logs',
           chat: '<i class="fa-solid fa-comments" style="color:var(--blue);margin-right:8px"></i> Live Chat',

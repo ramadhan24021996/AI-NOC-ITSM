@@ -364,13 +364,14 @@ var Remote = {
       return;
     }
 
+    const esc = Remote._escHtml.bind(Remote);
     const actions = {
-      wol: () => { Modal.confirm('Wake On LAN', 'Kirim Magic Packet ke ' + target + ' (' + devIp + ')?', async () => { Modal.close(); const r = await DataService.sendCommand('WAKE_ON_LAN', target, { ip: devIp }); Notify.toast('⚡ WOL', r.message || 'Magic packet sent', 'ok'); }); },
-      ping: () => { Notify.toast('<i class="fa-solid fa-signal"></i> Ping', 'Pinging ' + devIp + '...', 'info'); DataService.sendCommand('PING', target, { ip: devIp }).then(r => { Notify.toast('<i class="fa-solid fa-signal"></i> Ping Result', r.message || 'Ping completed', 'ok', 3000); const el = document.getElementById('remote-result'); if (el) el.innerHTML = '<span style="color:var(--green2)">✅ Ping ' + devIp + ': ' + (r.data && r.data.latency ? r.data.latency + 'ms' : (r.message && r.message.match(/[0-9]+ms/) ? r.message.match(/[0-9]+ms/)[0] : 'OK')) + '</span>'; }); },
-      restart: () => { Modal.confirm('⚠️ Restart PC', 'Restart ' + target + '? Semua program akan tertutup.', async () => { Modal.close(); const r = await DataService.sendCommand('RESTART', target); Notify.toast('🔄 Restart', r.message || 'Restart command sent', 'warn'); LogStreamer.add('WARN', 'REMOTE', 'Restart command sent to ' + target); }); },
-      shutdown: () => { Modal.confirm('⚠️ Shutdown PC', 'Shutdown ' + target + '? PC akan mati.', async () => { Modal.close(); const r = await DataService.sendCommand('SHUTDOWN', target); Notify.toast('⏻ Shutdown', r.message || 'Shutdown command sent', 'warn'); LogStreamer.add('WARN', 'REMOTE', 'Shutdown command sent to ' + target); }); },
-      cmd: () => { Modal.show('⌨️ Run CMD di ' + target, '<div><label class="inp-label">Command</label><input class="inp" id="remote-cmd-input" placeholder="ipconfig, netstat, etc."></div>', [{ label: 'Run', cls: 'btn-primary', fn: 'Remote._runCmd(\'' + target + '\')' }]); },
-      powershell: () => { Modal.show('💙 PowerShell di ' + target, '<div><label class="inp-label">PowerShell Command</label><textarea class="inp" id="remote-ps-input" rows="3" placeholder="Get-Process, Get-Service, etc."></textarea></div>', [{ label: 'Run', cls: 'btn-purple', fn: 'Remote._runPs(\'' + target + '\')' }]); },
+      wol: () => { Modal.confirm('Wake On LAN', 'Kirim Magic Packet ke ' + target + ' (' + devIp + ')?', async () => { Modal.close(); const r = await DataService.sendCommand('WAKE_ON_LAN', target, { ip: devIp }); Notify.toast('⚡ WOL', esc(r.message || 'Magic packet sent'), 'ok'); }); },
+      ping: () => { Notify.toast('<i class="fa-solid fa-signal"></i> Ping', 'Pinging ' + esc(devIp) + '...', 'info'); DataService.sendCommand('PING', target, { ip: devIp }).then(r => { Notify.toast('<i class="fa-solid fa-signal"></i> Ping Result', esc(r.message || 'Ping completed'), 'ok', 3000); const el = document.getElementById('remote-result'); if (el) el.innerHTML = '<span style="color:var(--green2)">✅ Ping ' + esc(devIp) + ': ' + esc(r.data && r.data.latency ? r.data.latency + 'ms' : (r.message && r.message.match(/[0-9]+ms/) ? r.message.match(/[0-9]+ms/)[0] : 'OK')) + '</span>'; }); },
+      restart: () => { Modal.confirm('⚠️ Restart PC', 'Restart ' + target + '? Semua program akan tertutup.', async () => { Modal.close(); const r = await DataService.sendCommand('RESTART', target); Notify.toast('🔄 Restart', esc(r.message || 'Restart command sent'), 'warn'); LogStreamer.add('WARN', 'REMOTE', 'Restart command sent to ' + target); }); },
+      shutdown: () => { Modal.confirm('⚠️ Shutdown PC', 'Shutdown ' + target + '? PC akan mati.', async () => { Modal.close(); const r = await DataService.sendCommand('SHUTDOWN', target); Notify.toast('⏻ Shutdown', esc(r.message || 'Shutdown command sent'), 'warn'); LogStreamer.add('WARN', 'REMOTE', 'Shutdown command sent to ' + target); }); },
+      cmd: () => { Modal.show('⌨️ Run CMD di ' + target, '<div><label class="inp-label">Command</label><input class="inp" id="remote-cmd-input" placeholder="ipconfig, netstat, etc."></div>', [{ label: 'Run', cls: 'btn-primary', fn: () => Remote._runCmd(target) }]); },
+      powershell: () => { Modal.show('💙 PowerShell di ' + target, '<div><label class="inp-label">PowerShell Command</label><textarea class="inp" id="remote-ps-input" rows="3" placeholder="Get-Process, Get-Service, etc."></textarea></div>', [{ label: 'Run', cls: 'btn-purple', fn: () => Remote._runPs(target) }]); },
       add_route: () => {
         Modal.show('🌐 Add Route di ' + target, `
       <div>
@@ -381,7 +382,7 @@ var Remote = {
         <label class="inp-label">Gateway IP</label>
         <input class="inp" id="route-gw" placeholder="192.168.1.1">
       </div>
-    `, [{ label: 'Add Route', cls: 'btn-success', fn: 'Remote._addRoute(\'' + target + '\')' }]);
+    `, [{ label: 'Add Route', cls: 'btn-success', fn: () => Remote._addRoute(target) }]);
       },
       sync_site_route: () => {
         Modal.confirm('🌐 Sync Site Routes', 'Sync static routes for all configured sites on ' + target + '?', async () => {
@@ -391,7 +392,7 @@ var Remote = {
           Notify.toast('🌐 Sync Routes', r.status === 'SUCCESS' ? 'Routes synchronized' : 'Sync failed', r.status === 'SUCCESS' ? 'ok' : 'err');
           const el = document.getElementById('remote-result');
           if (el) {
-            el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">Sync Routes Result on ${target}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${r.message || r.error || 'No output received'}</pre></div>`;
+            el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">Sync Routes Result on ${esc(target)}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${esc(r.message || r.error || 'No output received')}</pre></div>`;
           }
         });
       },
@@ -401,14 +402,14 @@ var Remote = {
           Notify.toast('🌐 Show Routes', r.status === 'SUCCESS' ? 'Routes retrieved' : 'Failed to retrieve routes', r.status === 'SUCCESS' ? 'ok' : 'err');
           const el = document.getElementById('remote-result');
           if (el) {
-            el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">Routing Table for ${target}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${r.message || r.error || 'No output received'}</pre></div>`;
+            el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">Routing Table for ${esc(target)}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${esc(r.message || r.error || 'No output received')}</pre></div>`;
           }
         });
       },
       filetransfer: () => {
         Modal.show('📁 File Transfer ke ' + target, `
       <div>
-        <div style="font-size:11px;color:var(--txt2);margin-bottom:10px">Transfer file ke/dari ${target} (${devIp}) menggunakan SCP/SFTP atau shared folder.</div>
+        <div style="font-size:11px;color:var(--txt2);margin-bottom:10px">Transfer file ke/dari ${esc(target)} (${esc(devIp)}) menggunakan SCP/SFTP atau shared folder.</div>
         <label class="inp-label">Mode Transfer</label>
         <select class="inp" id="ft-mode" style="margin-bottom:8px">
           <option value="upload">Upload ke PC</option>
@@ -418,14 +419,14 @@ var Remote = {
         <input class="inp" id="ft-remote-path" placeholder="C:\\Users\\user\\Documents" style="margin-bottom:8px">
         <div style="font-size:10px;color:var(--txt3)">⚡ Memerlukan Launcher Service aktif dan agent terinstall di target.</div>
       </div>
-    `, [{ label: '📁 Transfer', cls: 'btn-primary', fn: 'Remote._fileTransfer(\'' + target + '\')' }, { label: 'Batal', cls: 'btn-ghost', fn: 'Modal.close()' }]);
+    `, [{ label: '📁 Transfer', cls: 'btn-primary', fn: () => Remote._fileTransfer(target) }, { label: 'Batal', cls: 'btn-ghost', fn: () => Modal.close() }]);
       },
       taskmgr: () => {
-        Notify.toast('📊 Task Manager', 'Membuka Task Manager di ' + target + '...', 'info');
+        Notify.toast('📊 Task Manager', 'Membuka Task Manager di ' + esc(target) + '...', 'info');
         DataService.sendCommand('TASKMGR', target, { ip: devIp }).then(r => {
           const el = document.getElementById('remote-result');
-          if (el) el.innerHTML = `<span style="color:var(--green2)">✅ Task Manager launched on ${target}</span>`;
-          Notify.toast('📊 Task Manager', r.message || 'Task Manager opened', 'ok', 2000);
+          if (el) el.innerHTML = `<span style="color:var(--green2)">✅ Task Manager launched on ${esc(target)}</span>`;
+          Notify.toast('📊 Task Manager', esc(r.message || 'Task Manager opened'), 'ok', 2000);
         }).catch(() => { Notify.toast('⚠️ Task Manager', 'Launcher Service tidak tersedia', 'warn'); });
         LogStreamer.add('INFO', 'REMOTE', 'TASKMGR launched for ' + target);
       }
@@ -433,32 +434,35 @@ var Remote = {
     if (actions[type]) { actions[type](); LogStreamer.add('INFO', 'REMOTE', type.toUpperCase() + ' launched for ' + target + ' (' + devIp + ')'); }
   },
   async _runCmd(target) {
+    const esc = Remote._escHtml.bind(Remote);
     const cmd = document.getElementById('remote-cmd-input').value;
     if (!cmd) return;
     Modal.close();
-    Notify.toast('⌨️ CMD', `Running "${cmd}" on ${target}...`, 'info');
+    Notify.toast('⌨️ CMD', `Running "${esc(cmd)}" on ${esc(target)}...`, 'info');
     const r = await DataService.sendCommand('CMD', target, { command: cmd });
     Notify.toast('⌨️ CMD', r.status === 'SUCCESS' ? 'Execution successful' : 'Execution failed', r.status === 'SUCCESS' ? 'ok' : 'err');
     LogStreamer.add('OK', 'REMOTE', 'CMD "' + cmd + '" sent to ' + target);
     const el = document.getElementById('remote-result');
     if (el) {
-      el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">CMD Output on ${target}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${r.message || r.error || 'No output received'}</pre></div>`;
+      el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">CMD Output on ${esc(target)}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${esc(r.message || r.error || 'No output received')}</pre></div>`;
     }
   },
   async _runPs(target) {
+    const esc = Remote._escHtml.bind(Remote);
     const cmd = document.getElementById('remote-ps-input').value;
     if (!cmd) return;
     Modal.close();
-    Notify.toast('💙 PS', `Running script on ${target}...`, 'info');
+    Notify.toast('💙 PS', `Running script on ${esc(target)}...`, 'info');
     const r = await DataService.sendCommand('POWERSHELL', target, { command: cmd });
     Notify.toast('💙 PS', r.status === 'SUCCESS' ? 'Execution successful' : 'Execution failed', r.status === 'SUCCESS' ? 'ok' : 'err');
     LogStreamer.add('OK', 'REMOTE', 'PowerShell "' + cmd.slice(0, 30) + '" sent to ' + target);
     const el = document.getElementById('remote-result');
     if (el) {
-      el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">PowerShell Output on ${target}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${r.message || r.error || 'No output received'}</pre></div>`;
+      el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">PowerShell Output on ${esc(target)}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${esc(r.message || r.error || 'No output received')}</pre></div>`;
     }
   },
   async _addRoute(target) {
+    const esc = Remote._escHtml.bind(Remote);
     const dest = document.getElementById('route-dest').value;
     const mask = document.getElementById('route-mask').value;
     const gw = document.getElementById('route-gw').value;
@@ -469,7 +473,7 @@ var Remote = {
     Notify.toast('🌐 Add Route', r.status === 'SUCCESS' ? 'Route added' : 'Failed to add route', r.status === 'SUCCESS' ? 'ok' : 'err');
     const el = document.getElementById('remote-result');
     if (el) {
-      el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">Add Route Result on ${target}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${r.message || r.error || 'No output received'}</pre></div>`;
+      el.innerHTML = `<div class="li-row" style="flex-direction:column;align-items:flex-start;background:var(--glass);border-radius:6px;padding:8px 10px;gap:2px"><div style="font-size:9.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">Add Route Result on ${esc(target)}</div><pre style="font-size:10px;color:var(--green2);white-space:pre-wrap;width:100%;margin-top:5px">${esc(r.message || r.error || 'No output received')}</pre></div>`;
     }
   },
   async _fileTransfer(target) {

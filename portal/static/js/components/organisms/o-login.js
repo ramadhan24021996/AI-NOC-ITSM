@@ -31,6 +31,9 @@
     async function doLoginNOC() {
       let u = document.getElementById('login-user').value.trim();
       let p = document.getElementById('login-pass').value;
+      let mfaEl = document.getElementById('login-mfa');
+      let mfaWrap = document.getElementById('login-mfa-group');
+      let mfaCode = mfaEl ? mfaEl.value.trim() : '';
       let btn = document.getElementById('lk-btn');
       let btnTx = document.getElementById('lk-btn-tx');
       let err = document.getElementById('lk-err');
@@ -43,19 +46,23 @@
         const resp = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: u, password: p })
+          body: JSON.stringify({ user_id: u, password: p, mfa_code: mfaCode })
         });
 
-        if (resp.ok) {
-          const data = await resp.json();
+        let data = {};
+        try { data = await resp.json(); } catch (_) {}
+
+        if (resp.ok && data && data.token) {
           localStorage.removeItem('explicit_logout');
           sessionStorage.removeItem('explicit_logout');
           sessionStorage.setItem('noc_auth', '1');
           sessionStorage.setItem('noc_jwt_token', data.token);
-          sessionStorage.setItem('role', data.role || 'superadmin');
+          sessionStorage.setItem('role', data.role || 'viewer');
           sessionStorage.setItem('user_id', data.user_id || u);
-          window.currentUserRole = data.role || 'superadmin';
+          window.currentUserRole = data.role || 'viewer';
           window.currentUserId = data.user_id || u;
+          if (mfaEl) mfaEl.value = '';
+          if (mfaWrap) mfaWrap.style.display = 'none';
           if (btnTx) btnTx.textContent = '✅ Login Berhasil!';
           let overlayStyle = document.getElementById('overlay-dismiss-style');
           if (!overlayStyle) {
@@ -73,7 +80,12 @@
           }
           if (btn) btn.disabled = false;
           if (btnTx) btnTx.textContent = 'Sign In ke Dashboard';
-          if (window.Notify) Notify.toast('✅ Login', 'Selamat datang ' + u.toUpperCase() + ' — NOC IT AI v3.0', 'ok', 3500);
+          if (window.Notify) {
+            Notify.toast('✅ Login', 'Selamat datang ' + u.toUpperCase() + ' — NOC IT AI v3.0', 'ok', 3500);
+            if (data.mfa_enrollment_required) {
+              Notify.toast('🛡️ Kebijakan Keamanan MFA', 'Role Anda mewajibkan 2FA. Silakan aktifkan Authenticator TOTP di RBAC > Profile Settings.', 'warn', 6000);
+            }
+          }
           if (window.loadUserProfile) loadUserProfile();
           if (window.applyDashboardSettings) applyDashboardSettings();
           if (window.updateRbacUi && window.currentUserRole) updateRbacUi(window.currentUserRole);
@@ -86,11 +98,24 @@
         } else {
           if (btn) btn.disabled = false;
           if (btnTx) btnTx.textContent = 'Sign In ke Dashboard';
-          if (err) { err.style.display = 'block'; err.textContent = '🔒 Kredensial tidak valid. Silakan periksa username dan password Anda.'; }
-          let card = document.getElementById('lk-card');
-          if (card) { card.style.transform = 'translateX(-7px)'; setTimeout(function () { card.style.transform = 'translateX(7px)'; }, 80); setTimeout(function () { card.style.transform = 'translateX(-3px)'; }, 160); setTimeout(function () { card.style.transform = 'translateX(0)'; }, 240); }
-          let pe = document.getElementById('login-pass');
-          if (pe) { pe.value = ''; pe.focus(); pe.style.borderColor = 'rgba(239,68,68,.8)'; setTimeout(function () { pe.style.borderColor = ''; }, 1200); }
+          if (data && data.mfa_required) {
+            if (mfaWrap) mfaWrap.style.display = 'block';
+            if (err) {
+              err.style.display = 'block';
+              err.textContent = '🔐 ' + (data.message || 'Masukkan 6-digit kode Authenticator (TOTP).');
+            }
+            if (mfaEl) {
+              mfaEl.focus();
+              mfaEl.style.borderColor = 'rgba(245,158,11,.8)';
+              setTimeout(function () { mfaEl.style.borderColor = ''; }, 1500);
+            }
+          } else {
+            if (err) { err.style.display = 'block'; err.textContent = '🔒 Kredensial tidak valid. Silakan periksa username dan password Anda.'; }
+            let card = document.getElementById('lk-card');
+            if (card) { card.style.transform = 'translateX(-7px)'; setTimeout(function () { card.style.transform = 'translateX(7px)'; }, 80); setTimeout(function () { card.style.transform = 'translateX(-3px)'; }, 160); setTimeout(function () { card.style.transform = 'translateX(0)'; }, 240); }
+            let pe = document.getElementById('login-pass');
+            if (pe) { pe.value = ''; pe.focus(); pe.style.borderColor = 'rgba(239,68,68,.8)'; setTimeout(function () { pe.style.borderColor = ''; }, 1200); }
+          }
         }
       } catch (e) {
         if (btn) btn.disabled = false;
@@ -107,6 +132,7 @@
             method: 'POST',
             headers: { 
               'Authorization': 'Bearer ' + token,
+              'X-CSRF-Token': token,
               'Content-Type': 'application/json'
             }
           }).catch(() => {});
