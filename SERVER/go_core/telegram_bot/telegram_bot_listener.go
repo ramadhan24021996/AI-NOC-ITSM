@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,17 +24,96 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"go_incident_analysis/SERVER/go_core/security"
+
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 )
 
 var (
-	TelegramBotToken string
-	TelegramApiUrl   string
-	AuthorizedAdmins []int64
-	DB               *gorm.DB
-	natsConn         *nats.Conn
+	TelegramBotToken    string
+	TelegramApiUrl      string
+	TelegramFileBaseUrl string // Optional override for testing; defaults to https://api.telegram.org/file/bot<token>
+	AuthorizedAdmins    []int64
+	DB                  *gorm.DB
+	natsConn            *nats.Conn
+
+	callbackReplayMu        sync.Mutex
+	seenCallbackQueryIDs    = make(map[string]time.Time)
+	validTelegramTokenIDRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+	safeUploadFilenameCharRe = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 )
+
+const (
+	maxSeenCallbackQueryIDs = 4096
+	callbackReplayTTL       = 15 * time.Minute
+)
+
+func tryClaimCallbackQueryID(callbackQueryID string) bool {
+	id := strings.TrimSpace(callbackQueryID)
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	now := time.Now()
+	callbackReplayMu.Lock()
+	defer callbackReplayMu.Unlock()
+
+	for k, ts := range seenCallbackQueryIDs {
+		if now.Sub(ts) > callbackReplayTTL {
+			delete(seenCallbackQueryIDs, k)
+		}
+	}
+	if _, exists := seenCallbackQueryIDs[id]; exists {
+		return false
+	}
+	if len(seenCallbackQueryIDs) >= maxSeenCallbackQueryIDs {
+		return false
+	}
+	seenCallbackQueryIDs[id] = now
+	return true
+}
+
+func resetCallbackReplayStoreForTests() {
+	callbackReplayMu.Lock()
+	seenCallbackQueryIDs = make(map[string]time.Time)
+	callbackReplayMu.Unlock()
+}
+
+func scrubTelegramToken(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if TelegramBotToken != "" {
+		msg = strings.ReplaceAll(msg, TelegramBotToken, "[REDACTED]")
+	}
+	return msg
+}
+
+func sanitizeTelegramUploadFilename(name string) string {
+	base := filepath.Base(strings.TrimSpace(name))
+	if base == "" || base == "." || base == "/" || base == ".." {
+		return "attachment.bin"
+	}
+	clean := safeUploadFilenameCharRe.ReplaceAllString(base, "_")
+	clean = strings.TrimLeft(clean, ".")
+	if clean == "" {
+		return "attachment.bin"
+	}
+	if len(clean) > 128 {
+		clean = clean[:128]
+	}
+	return clean
+}
+
+func newNoRedirectHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
 
 type PendingRemediation struct {
 	ActionID    string    `gorm:"type:text;primaryKey;column:action_id"`
@@ -289,12 +372,35 @@ func writeAuditLog(db *gorm.DB, actionType, actor, target string, payload interf
 }
 
 func isAdminAuthorized(senderID int64) bool {
+	if senderID == 0 {
+		return false
+	}
 	for _, adminID := range AuthorizedAdmins {
 		if adminID == senderID {
 			return true
 		}
 	}
 	return false
+}
+
+// isTelegramCallbackAuthorized requires senderID to be either an explicit AUTHORIZED_ADMINS member
+// or a verified operator mapped in telegram_chat_mappings (fail-closed).
+func isTelegramCallbackAuthorized(senderID int64) bool {
+	if senderID == 0 {
+		return false
+	}
+	if isAdminAuthorized(senderID) {
+		return true
+	}
+	if DB == nil {
+		return false
+	}
+	var opID string
+	err := DB.Table("telegram_chat_mappings").
+		Select("operator_id").
+		Where("telegram_user_id = ? AND verified = true", senderID).
+		Row().Scan(&opID)
+	return err == nil && strings.TrimSpace(opID) != ""
 }
 
 func sendTelegramMessage(chatID int64, text string) int64 {
@@ -373,6 +479,13 @@ func answerCallbackQuery(callbackQueryID string, text string, showAlert bool) {
 }
 
 func executeAction(actionID string) string {
+	if DB == nil {
+		return "ERROR: Database tidak tersedia (fail-closed)."
+	}
+	actionID = strings.TrimSpace(actionID)
+	if !validTelegramTokenIDRe.MatchString(actionID) {
+		return "ERROR: Format Action ID tidak valid."
+	}
 	// [WS-5 / T-01] Atomic status transition: UPDATE ... WHERE status='PENDING' and check RowsAffected
 	res := DB.Model(&PendingRemediation{}).
 		Where("action_id = ? AND status = ?", actionID, "PENDING").
@@ -497,27 +610,47 @@ func handleCallbackQuery(callback map[string]interface{}) {
 		}
 	}
 
+	if !isTelegramCallbackAuthorized(senderID) {
+		answerCallbackQuery(callbackQueryID, "AKSES DITOLAK: Akun Telegram Anda belum terverifikasi untuk operasi NOC.", true)
+		return
+	}
+
+	if !tryClaimCallbackQueryID(callbackQueryID) {
+		answerCallbackQuery(callbackQueryID, "Callback sudah diproses atau tidak valid (anti-replay).", true)
+		return
+	}
+
+	safeOriginalText := html.EscapeString(originalText)
+
 	if strings.HasPrefix(data, "approve_") {
 		if !isAdminAuthorized(senderID) {
 			answerCallbackQuery(callbackQueryID, "AKSES DITOLAK: Anda tidak memiliki wewenang (Bukan Admin Level 3).", true)
 			return
 		}
 
-		actionID := strings.TrimPrefix(data, "approve_")
-		updatedText := originalText + "\n\n🚀 <b>ADMIN APPROVED:</b> Mengeksekusi perintah penyembuhan (Self-Healing) secara otomatis..."
+		actionID := strings.TrimSpace(strings.TrimPrefix(data, "approve_"))
+		if !validTelegramTokenIDRe.MatchString(actionID) {
+			answerCallbackQuery(callbackQueryID, "Format Action ID tidak valid.", true)
+			return
+		}
+		updatedText := safeOriginalText + "\n\n🚀 <b>ADMIN APPROVED:</b> Mengeksekusi perintah penyembuhan (Self-Healing) secara otomatis..."
 		editMessageText(chatID, messageID, updatedText, nil)
 
 		result := executeAction(actionID)
 
-		finalText := updatedText + fmt.Sprintf("\n\n<b>[HASIL EKSEKUSI]:</b>\n<pre>%s</pre>", result)
+		finalText := updatedText + fmt.Sprintf("\n\n<b>[HASIL EKSEKUSI]:</b>\n<pre>%s</pre>", html.EscapeString(result))
 		editMessageText(chatID, messageID, finalText, nil)
 		answerCallbackQuery(callbackQueryID, "", false)
 		return
 	}
 
 	if strings.HasPrefix(data, "already_checked_") {
-		issueFlag := strings.TrimPrefix(data, "already_checked_")
-		updatedText := originalText + "\n\n🔍 <b>Operator:</b> Semua sudah dicek secara manual."
+		issueFlag := strings.TrimSpace(strings.TrimPrefix(data, "already_checked_"))
+		if !validTelegramTokenIDRe.MatchString(issueFlag) {
+			answerCallbackQuery(callbackQueryID, "Format flag tidak valid.", true)
+			return
+		}
+		updatedText := safeOriginalText + "\n\n🔍 <b>Operator:</b> Semua sudah dicek secara manual."
 		replyMarkup := map[string]interface{}{
 			"inline_keyboard": [][]map[string]string{
 				{
@@ -532,36 +665,53 @@ func handleCallbackQuery(callback map[string]interface{}) {
 	}
 
 	if strings.HasPrefix(data, "recheck_") || strings.HasPrefix(data, "solved_") {
-		updatedText := originalText + "\n\n⏳ <b>AI AGEN:</b> Menjalankan pengecekan ulang sistem secara langsung..."
+		suffix := strings.TrimPrefix(strings.TrimPrefix(data, "recheck_"), "solved_")
+		if !validTelegramTokenIDRe.MatchString(strings.TrimSpace(suffix)) {
+			answerCallbackQuery(callbackQueryID, "Format callback tidak valid.", true)
+			return
+		}
+		updatedText := safeOriginalText + "\n\n⏳ <b>AI AGEN:</b> Menjalankan pengecekan ulang sistem secara langsung..."
 		editMessageText(chatID, messageID, updatedText, nil)
 		answerCallbackQuery(callbackQueryID, "", false)
 		return
 	}
 
 	if strings.HasPrefix(data, "reject_") {
-		agentNameVal := strings.TrimPrefix(data, "reject_")
-		updatedText := originalText + fmt.Sprintf("\n\n❌ <b>ADMIN REJECT:</b> Hasil analisis untuk %s ditolak. Mengirim umpan balik ke AI untuk pembelajaran ulang...", agentNameVal)
+		if !isAdminAuthorized(senderID) {
+			answerCallbackQuery(callbackQueryID, "AKSES DITOLAK: Penolakan analisis AI memerlukan wewenang Admin Level 3.", true)
+			return
+		}
+		agentNameVal := strings.TrimSpace(strings.TrimPrefix(data, "reject_"))
+		if !validTelegramTokenIDRe.MatchString(agentNameVal) {
+			answerCallbackQuery(callbackQueryID, "Format target reject tidak valid.", true)
+			return
+		}
+		updatedText := safeOriginalText + fmt.Sprintf("\n\n❌ <b>ADMIN REJECT:</b> Hasil analisis untuk %s ditolak. Mengirim umpan balik ke AI untuk pembelajaran ulang...", html.EscapeString(agentNameVal))
 		editMessageText(chatID, messageID, updatedText, nil)
 		answerCallbackQuery(callbackQueryID, "", false)
 		return
 	}
 
 	if strings.HasPrefix(data, "chat_user_") {
-		clientID := strings.TrimPrefix(data, "chat_user_")
+		clientID := strings.TrimSpace(strings.TrimPrefix(data, "chat_user_"))
+		if clientID == "" || !validTelegramTokenIDRe.MatchString(clientID) || DB == nil {
+			answerCallbackQuery(callbackQueryID, "Room chat tidak tersedia.", true)
+			return
+		}
 
 		var session struct {
 			PCName string `gorm:"column:pc_name"`
 		}
 		err := DB.Table("chat_sessions").Select("pc_name").Where("client_id = ?", clientID).First(&session).Error
 		pcName := "Unknown PC"
-		if err == nil {
+		if err == nil && strings.TrimSpace(session.PCName) != "" {
 			pcName = session.PCName
 		}
 
 		DB.Table("chat_sessions").Where("client_id = ?", clientID).Update("status", "ACTIVE")
 
-		url := fmt.Sprintf("%s/sendMessage", TelegramApiUrl)
-		instructionText := fmt.Sprintf("💬 <b>OPERATOR CHAT ROOM: %s</b>\nSesi chat dua arah aktif. Silakan balas/reply pesan ini untuk mulai mengirim pesan ke user.", pcName)
+		tgURL := fmt.Sprintf("%s/sendMessage", TelegramApiUrl)
+		instructionText := fmt.Sprintf("💬 <b>OPERATOR CHAT ROOM: %s</b>\nSesi chat dua arah aktif. Silakan balas/reply pesan ini untuk mulai mengirim pesan ke user.", html.EscapeString(pcName))
 		payload := map[string]interface{}{
 			"chat_id":    chatID,
 			"text":       instructionText,
@@ -569,7 +719,8 @@ func handleCallbackQuery(callback map[string]interface{}) {
 		}
 		jsonBytes, err := json.Marshal(payload)
 		if err == nil {
-			resp, err := http.Post(url, "application/json", bytes.NewBuffer(jsonBytes))
+			httpClient := &http.Client{Timeout: 15 * time.Second}
+			resp, err := httpClient.Post(tgURL, "application/json", bytes.NewBuffer(jsonBytes))
 			if err == nil {
 				defer resp.Body.Close()
 				var tgResp struct {
@@ -632,32 +783,6 @@ func handleMessageUpdate(msg map[string]interface{}) {
 
 	var attachmentPath string
 
-	if photoList, ok := msg["photo"].([]interface{}); ok && len(photoList) > 0 {
-		if photoItem, ok := photoList[len(photoList)-1].(map[string]interface{}); ok {
-			if fileID, ok := photoItem["file_id"].(string); ok {
-				attPath, err := downloadAndUploadTelegramFile(fileID, "photo.jpg")
-				if err == nil {
-					attachmentPath = attPath
-				} else {
-					fmt.Printf("[BOT ERROR] Failed to download/upload photo from Telegram: %v\n", err)
-				}
-			}
-		}
-	} else if doc, ok := msg["document"].(map[string]interface{}); ok {
-		if fileID, ok := doc["file_id"].(string); ok {
-			fileName, _ := doc["file_name"].(string)
-			if fileName == "" {
-				fileName = "file"
-			}
-			attPath, err := downloadAndUploadTelegramFile(fileID, fileName)
-			if err == nil {
-				attachmentPath = attPath
-			} else {
-				fmt.Printf("[BOT ERROR] Failed to download/upload document from Telegram: %v\n", err)
-			}
-		}
-	}
-
 	replyTo, ok := msg["reply_to_message"].(map[string]interface{})
 	if !ok {
 		return
@@ -668,6 +793,10 @@ func handleMessageUpdate(msg map[string]interface{}) {
 		return
 	}
 	parentMsgID := int64(parentMsgIDFloat)
+
+	if DB == nil {
+		return
+	}
 
 	var mapping struct {
 		ClientID      string `gorm:"column:client_id"`
@@ -710,10 +839,37 @@ func handleMessageUpdate(msg map[string]interface{}) {
 		return
 	}
 
+	// Authenticate and authorize Telegram sender BEFORE downloading any attachments
 	operatorID, role, ok := validateTelegramOperator(senderID, incidentID)
 	if !ok {
 		sendTelegramMessage(chatID, "❌ <b>UNAUTHORIZED:</b> Akun Telegram Anda tidak terdaftar atau tidak memiliki akses ke incident ini.")
 		return
+	}
+
+	if photoList, ok := msg["photo"].([]interface{}); ok && len(photoList) > 0 {
+		if photoItem, ok := photoList[len(photoList)-1].(map[string]interface{}); ok {
+			if fileID, ok := photoItem["file_id"].(string); ok {
+				attPath, err := downloadAndUploadTelegramFile(fileID, "photo.jpg")
+				if err == nil {
+					attachmentPath = attPath
+				} else {
+					fmt.Printf("[BOT ERROR] Failed to download/upload photo from Telegram: %v\n", err)
+				}
+			}
+		}
+	} else if doc, ok := msg["document"].(map[string]interface{}); ok {
+		if fileID, ok := doc["file_id"].(string); ok {
+			fileName, _ := doc["file_name"].(string)
+			if fileName == "" {
+				fileName = "file"
+			}
+			attPath, err := downloadAndUploadTelegramFile(fileID, fileName)
+			if err == nil {
+				attachmentPath = attPath
+			} else {
+				fmt.Printf("[BOT ERROR] Failed to download/upload document from Telegram: %v\n", err)
+			}
+		}
 	}
 
 	var inc struct {
@@ -819,7 +975,7 @@ func handleSlashCommand(chatID int64, senderID int64, text string) {
 		sendTelegramMessage(chatID, "💡 <b>Petunjuk Penggunaan Command:</b>\n"+
 			"- <code>/status &lt;incident_id&gt;</code>\n"+
 			"- <code>/reply &lt;incident_id&gt; &lt;pesan&gt;</code>\n"+
-			"- <code>/resolve &lt;incident_id&gt; &lt;summary&gt; [--force]</code>\n"+
+			"- <code>/resolve &lt;incident_id&gt; &lt;summary&gt;</code> (Rule #6: masuk antrean verifikasi telemetri ganda)\n"+
 			"- <code>/escalate &lt;incident_id&gt; &lt;note&gt;</code>\n"+
 			"- <code>/assign &lt;incident_id&gt; &lt;operator_id&gt;</code>")
 		return
@@ -1001,31 +1157,14 @@ func handleSlashCommand(chatID int64, senderID int64, text string) {
 			return
 		}
 		if len(parts) < 3 {
-			sendTelegramMessage(chatID, "❌ <b>ERROR:</b> Format salah. Gunakan: <code>/resolve &lt;incident_id&gt; &lt;summary&gt; [--force]</code>")
+			sendTelegramMessage(chatID, "❌ <b>ERROR:</b> Format salah. Gunakan: <code>/resolve &lt;incident_id&gt; &lt;summary&gt;</code>")
 			return
 		}
 
-		// Check force close flag
-		isForce := false
-		summaryParts := []string{}
-		for _, p := range parts[2:] {
-			if p == "--force" {
-				isForce = true
-			} else {
-				summaryParts = append(summaryParts, p)
-			}
-		}
-		summary := strings.Join(summaryParts, " ")
-
-		closeReq := map[string]interface{}{
-			"incident_id":        incidentID,
-			"actor":              operatorID,
-			"resolution_summary": summary,
-			"resolution_proof":   "Resolved via Telegram command",
-		}
-		if isForce {
-			closeReq["emergency_skip"] = true
-			closeReq["skip_reason"] = "Force closed via Telegram by L3 operator"
+		// Governance Rule #6: --force bypass disabled; resolution must pass post-remediation telemetry verification
+		closeReq, hadForceFlag := buildTelegramResolveRequest(incidentID, operatorID, parts[2:])
+		if hadForceFlag {
+			sendTelegramMessage(chatID, "🛡️ <b>RULE #6 GUARD:</b> Opsi <code>--force</code> dinonaktifkan. Sistem memproses permintaan sebagai <code>execution_evidence</code> menuju verifikasi telemetri ganda.")
 		}
 
 		closeBytes, _ := json.Marshal(closeReq)
@@ -1034,11 +1173,7 @@ func handleSlashCommand(chatID int64, senderID int64, text string) {
 			_ = natsConn.Publish(fmt.Sprintf("incident.site.%s.close.request", siteID), closeBytes)
 		}
 
-		if isForce {
-			sendTelegramMessage(chatID, fmt.Sprintf("⚡️ Permintaan FORCE CLOSE untuk Incident #%d telah dikirim.", incidentID))
-		} else {
-			sendTelegramMessage(chatID, fmt.Sprintf("⏳ Permintaan resolusi untuk Incident #%d telah dikirim.", incidentID))
-		}
+		sendTelegramMessage(chatID, fmt.Sprintf("⏳ Permintaan resolusi untuk Incident #%d dikirim (status PENDING_VERIFICATION sesuai Rule #6).", incidentID))
 		_ = writeAuditLog(DB, "TELEGRAM_RESOLVE_REQUEST", operatorID, fmt.Sprintf("incident:%d", incidentID), closeReq)
 
 	case "/escalate":
@@ -1138,13 +1273,43 @@ func handleSlashCommand(chatID int64, senderID int64, text string) {
 	}
 }
 
+func buildTelegramResolveRequest(incidentID int, operatorID string, rawArgs []string) (map[string]interface{}, bool) {
+	hadForce := false
+	summaryParts := make([]string, 0, len(rawArgs))
+	for _, p := range rawArgs {
+		if strings.EqualFold(strings.TrimSpace(p), "--force") {
+			hadForce = true
+			continue
+		}
+		summaryParts = append(summaryParts, p)
+	}
+	summary := strings.TrimSpace(strings.Join(summaryParts, " "))
+	if summary == "" {
+		summary = "Resolved via Telegram L3 operator ACK"
+	}
+	return map[string]interface{}{
+		"incident_id":        incidentID,
+		"actor":              operatorID,
+		"resolution_summary": summary,
+		"resolution_proof":   "Operator execution ACK via Telegram (awaiting post_remediation_evidence)",
+		"requested_state":    "PENDING_VERIFICATION",
+	}, hadForce
+}
+
 func downloadAndUploadTelegramFile(fileID string, originalFileName string) (string, error) {
-	getFileURL := fmt.Sprintf("%s/getFile?file_id=%s", TelegramApiUrl, fileID)
-	resp, err := http.Get(getFileURL)
+	if strings.TrimSpace(fileID) == "" {
+		return "", fmt.Errorf("empty telegram file_id")
+	}
+	httpClient := newNoRedirectHTTPClient(20 * time.Second)
+	getFileURL := fmt.Sprintf("%s/getFile?file_id=%s", TelegramApiUrl, url.QueryEscape(fileID))
+	resp, err := httpClient.Get(getFileURL)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("telegram getFile request failed: %s", scrubTelegramToken(err))
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("telegram getFile rejected with HTTP status %d", resp.StatusCode)
+	}
 
 	var getFileResp struct {
 		Ok     bool `json:"ok"`
@@ -1152,32 +1317,45 @@ func downloadAndUploadTelegramFile(fileID string, originalFileName string) (stri
 			FilePath string `json:"file_path"`
 		} `json:"result"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&getFileResp); err != nil || !getFileResp.Ok {
-		return "", fmt.Errorf("failed to parse getFile response: %v", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&getFileResp); err != nil || !getFileResp.Ok {
+		return "", fmt.Errorf("failed to parse getFile response")
 	}
 
-	filePath := getFileResp.Result.FilePath
-	if filePath == "" {
-		return "", fmt.Errorf("file path is empty")
+	filePath := strings.TrimSpace(getFileResp.Result.FilePath)
+	if filePath == "" || strings.Contains(filePath, "..") || strings.HasPrefix(filePath, "/") || strings.Contains(filePath, "\\") {
+		return "", fmt.Errorf("invalid telegram file path")
 	}
 
-	downloadURL := fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", TelegramBotToken, filePath)
-	fileResp, err := http.Get(downloadURL)
+	var downloadURL string
+	if strings.TrimSpace(TelegramFileBaseUrl) != "" {
+		downloadURL = fmt.Sprintf("%s/%s", strings.TrimRight(TelegramFileBaseUrl, "/"), filePath)
+	} else {
+		downloadURL = fmt.Sprintf("https://api.telegram.org/file/bot%s/%s", TelegramBotToken, filePath)
+	}
+	fileResp, err := httpClient.Get(downloadURL)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("telegram file download failed: %s", scrubTelegramToken(err))
 	}
 	defer fileResp.Body.Close()
+	if fileResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("telegram file download rejected with HTTP status %d", fileResp.StatusCode)
+	}
 
+	const maxTelegramUploadBytes = 10 << 20 // 10 MiB cap
 	bodyBuf := &bytes.Buffer{}
 	bodyWriter := multipart.NewWriter(bodyBuf)
 
-	filePart, err := bodyWriter.CreateFormFile("file", originalFileName)
+	safeName := sanitizeTelegramUploadFilename(originalFileName)
+	filePart, err := bodyWriter.CreateFormFile("file", safeName)
 	if err != nil {
 		return "", err
 	}
-	_, err = io.Copy(filePart, fileResp.Body)
+	written, err := io.Copy(filePart, io.LimitReader(fileResp.Body, maxTelegramUploadBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if written > maxTelegramUploadBytes {
+		return "", fmt.Errorf("telegram attachment exceeds 10 MiB limit")
 	}
 	bodyWriter.Close()
 
@@ -1186,16 +1364,22 @@ func downloadAndUploadTelegramFile(fileID string, originalFileName string) (stri
 		uploadURL = "http://osi-ingestion-server:18800/api/chat/upload"
 	}
 
+	sm, smErr := security.GetSecurityManager()
+	if smErr != nil || sm == nil || len(sm.GetKey()) == 0 {
+		return "", fmt.Errorf("failed to acquire ingestion upload security key: %v", smErr)
+	}
+
 	req, err := http.NewRequest("POST", uploadURL, bodyBuf)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", bodyWriter.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+string(sm.GetKey()))
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newNoRedirectHTTPClient(30 * time.Second)
 	uploadResp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("chat attachment upload failed: %s", scrubTelegramToken(err))
 	}
 	defer uploadResp.Body.Close()
 

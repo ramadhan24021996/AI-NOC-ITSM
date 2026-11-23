@@ -16,9 +16,6 @@ VALUES
     ('noc_operator', 'NOC Engineer', 'L1', 5, '{}'::text[], true)
 ON CONFLICT (operator_id) DO NOTHING;
 
--- 3. Seed telegram chat mappings for authorized administrators
-INSERT INTO telegram_chat_mappings (telegram_user_id, operator_id, operator_level, site_access, verified, created_at)
-VALUES 
-    (123456789, 'admin', 'L3', '{}'::text[], true, NOW()),
-    (987654321, 'operator', 'L2', '{}'::text[], true, NOW())
-ON CONFLICT DO NOTHING;
+-- 3. Do NOT auto-verify placeholder Telegram IDs (123456789 / 987654321).
+-- Administrators must explicitly register and verify real Telegram numeric user IDs via RBAC provisioning.
+DELETE FROM telegram_chat_mappings WHERE telegram_user_id IN (123456789, 987654321);
