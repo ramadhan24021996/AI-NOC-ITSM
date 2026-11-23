@@ -210,10 +210,25 @@ class SemanticCacheManager:
         # Fallback local memory
         return list(self._memory_cache.values())
 
-    def get(self, query_text: str) -> Optional[Dict[str, Any]]:
+    _HOST_ENTITY_RE = re.compile(r"\b(?:pc|pos|srv|web|app|db|node|kasir|host)[-_]?[a-z0-9]{1,24}\b", re.IGNORECASE)
+    _IPV4_ENTITY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
+    @classmethod
+    def extract_entity_fingerprint(cls, text: str) -> List[str]:
+        """Extracts exact normalized host identifiers and IPv4 addresses to prevent cross-host cache collisions."""
+        raw = str(text or "")
+        entities = set()
+        for m in cls._HOST_ENTITY_RE.findall(raw):
+            entities.add("host:" + m.lower())
+        for m in cls._IPV4_ENTITY_RE.findall(raw):
+            entities.add("ip:" + m)
+        return sorted(entities)
+
+    def get(self, query_text: str, tenant_id: str = "default", site_id: str = "default") -> Optional[Dict[str, Any]]:
         """
         Check if query matches an existing cached response with Cosine Similarity >= threshold.
-        Returns cached response dict with metadata if HIT, or None if MISS.
+        P3-1 Hardening: Enforces strict tenant_id, site_id, and host/IPv4 entity-fingerprint isolation
+        so distinct hosts (e.g. PC-01 vs PC-02 or 10.0.0.1 vs 10.0.0.2) or tenants NEVER collide.
         """
         start_time = time.monotonic()
         self._stats["total_queries"] += 1
@@ -227,11 +242,25 @@ class SemanticCacheManager:
             self._stats["cache_misses"] += 1
             return None
 
+        norm_tenant = str(tenant_id or "default").strip().lower()
+        norm_site = str(site_id or "default").strip().lower()
+        query_entities = self.extract_entity_fingerprint(query_text)
+
         candidates = self._get_all_entries()
         best_match: Optional[Dict[str, Any]] = None
         best_score = 0.0
 
         for entry in candidates:
+            if str(entry.get("tenant_id", "default")).strip().lower() != norm_tenant:
+                continue
+            if str(entry.get("site_id", "default")).strip().lower() != norm_site:
+                continue
+            cached_entities = entry.get("entity_fingerprint")
+            if cached_entities is None:
+                cached_entities = self.extract_entity_fingerprint(entry.get("query_text", ""))
+            if list(cached_entities) != query_entities:
+                continue
+
             cached_vec = entry.get("vector", {})
             score = FastTextEmbedder.cosine_similarity(query_vec, cached_vec)
             if score > best_score:
@@ -264,9 +293,16 @@ class SemanticCacheManager:
         logger.debug(f"[SEMANTIC CACHE MISS] Best similarity: {best_score:.3f} < {self.threshold} (Lookup: {elapsed_ms}ms)")
         return None
 
-    def set(self, query_text: str, response: Dict[str, Any], ttl_sec: Optional[int] = None) -> bool:
+    def set(
+        self,
+        query_text: str,
+        response: Dict[str, Any],
+        ttl_sec: Optional[int] = None,
+        tenant_id: str = "default",
+        site_id: str = "default",
+    ) -> bool:
         """
-        Store a query vector and its reasoning response into Semantic Cache.
+        Store a query vector and its reasoning response into Semantic Cache with tenant/site & entity binding.
         """
         if not query_text or not response:
             return False
@@ -275,12 +311,20 @@ class SemanticCacheManager:
         if not query_vec:
             return False
 
+        norm_tenant = str(tenant_id or "default").strip().lower()
+        norm_site = str(site_id or "default").strip().lower()
+        entities = self.extract_entity_fingerprint(query_text)
+
         ttl = ttl_sec or self.default_ttl
-        doc_id = hashlib.md5(query_text.encode("utf-8"), usedforsecurity=False).hexdigest()
-        cache_key = f"semantic_cache:{doc_id}"
+        scoped_key_material = f"{norm_tenant}|{norm_site}|{'|'.join(entities)}|{query_text}"
+        doc_id = hashlib.sha256(scoped_key_material.encode("utf-8")).hexdigest()[:32]
+        cache_key = f"semantic_cache:{norm_tenant}:{norm_site}:{doc_id}"
 
         entry = {
             "id": doc_id,
+            "tenant_id": norm_tenant,
+            "site_id": norm_site,
+            "entity_fingerprint": entities,
             "query_text": query_text,
             "vector": query_vec,
             "response": response,

@@ -72,16 +72,20 @@ class TestSemanticCacheLayer(unittest.TestCase):
         self.assertLess(ms_exact, 20.0, f"Cache hit latency ({ms_exact:.2f}ms) must be < 20ms")
         print(f"\n  [CACHE HIT EXACT] Latency: {ms_exact:.2f}ms | Similarity: {res_exact.get('_similarity')}")
 
-        # 3. Similar Incident Query (Web-03 vs Web-01) -> Semantic Cache Hit < 20ms
-        prompt_2 = "High CPU 95% pada Server Web-03 akibat unindexed query lock"
+        # 3. Similar Incident Query on SAME host (Web-01, 95% vs 98%) -> Semantic Cache Hit < 20ms
+        prompt_2 = "High CPU 95% pada Server Web-01 akibat unindexed query lock"
         t0 = time.monotonic()
         res_similar = self.cache.get(prompt_2)
         ms_similar = (time.monotonic() - t0) * 1000
 
-        self.assertIsNotNone(res_similar, "Similar incident query should hit semantic cache")
+        self.assertIsNotNone(res_similar, "Similar incident query on same host should hit semantic cache")
         self.assertTrue(res_similar.get("_semantic_cache_hit"), "Semantic cache hit flag should be True")
         self.assertLess(ms_similar, 20.0, f"Semantic cache hit latency ({ms_similar:.2f}ms) must be < 20ms")
         self.assertEqual(res_similar.get("root_cause"), "PostgreSQL Unindexed Query Lock")
+
+        # 3b. P3-1 Host-ID isolation: DIFFERENT host (Web-03 vs Web-01) must MISS
+        prompt_other_host = "High CPU 95% pada Server Web-03 akibat unindexed query lock"
+        self.assertIsNone(self.cache.get(prompt_other_host), "Different host Web-03 must NOT collide with Web-01")
 
         print(f"  [CACHE HIT SEMANTIC SIMILAR] Latency: {ms_similar:.2f}ms | Similarity: {res_similar.get('_similarity')}")
         print(f"  [COST & LATENCY SAVED] Hits: {self.cache.get_stats()['cache_hits']} | Latency Saved: {self.cache.get_stats()['total_latency_saved_ms']}ms | Cost Saved: ${self.cache.get_stats()['total_cost_saved_usd']}")
