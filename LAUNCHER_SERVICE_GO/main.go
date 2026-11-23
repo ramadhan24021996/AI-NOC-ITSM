@@ -79,27 +79,30 @@ func main() {
 		c.Next()
 	})
 
-	// [WS-1 / T-09] Authentication middleware: require session token for mutating/exec endpoints
+	// [WS-1 / T-09] Authentication middleware: fail-closed when LAUNCHER_SESSION_TOKEN is missing or invalid
 	authMiddleware := func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if path == "/health" || path == "/version" {
 			c.Next()
 			return
 		}
-		expectedToken := os.Getenv("LAUNCHER_SESSION_TOKEN")
-		if expectedToken != "" {
-			provided := c.GetHeader("X-Launcher-Token")
-			if provided == "" {
-				authHdr := c.GetHeader("Authorization")
-				if strings.HasPrefix(authHdr, "Bearer ") {
-					provided = strings.TrimPrefix(authHdr, "Bearer ")
-				}
+		expectedToken := strings.TrimSpace(os.Getenv("LAUNCHER_SESSION_TOKEN"))
+		if expectedToken == "" {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "ServiceUnavailable", "message": "LAUNCHER_SESSION_TOKEN is not configured; mutating endpoints disabled"})
+			c.Abort()
+			return
+		}
+		provided := strings.TrimSpace(c.GetHeader("X-Launcher-Token"))
+		if provided == "" {
+			authHdr := c.GetHeader("Authorization")
+			if strings.HasPrefix(authHdr, "Bearer ") {
+				provided = strings.TrimSpace(strings.TrimPrefix(authHdr, "Bearer "))
 			}
-			if provided == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expectedToken)) != 1 {
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Valid launcher session token required"})
-				c.Abort()
-				return
-			}
+		}
+		if provided == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expectedToken)) != 1 {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized", "message": "Valid launcher session token required"})
+			c.Abort()
+			return
 		}
 		c.Next()
 	}
