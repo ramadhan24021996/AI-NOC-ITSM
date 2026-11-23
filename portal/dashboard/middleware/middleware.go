@@ -173,10 +173,24 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 				}
 			}
 			var dbUser struct {
-				Username string `gorm:"column:username"`
-				RoleName string `gorm:"column:role_name"`
+				Username  string `gorm:"column:username"`
+				RoleName  string `gorm:"column:role_name"`
+				MFASecret string `gorm:"column:mfa_secret"`
 			}
-			if err := db.Table("rbac_users").Where("api_token = ? AND api_token != ''", apiKey).First(&dbUser).Error; err == nil {
+			if err := db.Table("rbac_users").Select("username, role_name, COALESCE(mfa_secret, '') as mfa_secret").Where("api_token = ? AND api_token != ''", apiKey).First(&dbUser).Error; err == nil {
+				// P1-1: Enforce MFA enrollment policy on API keys for roles with enforce_mfa=true
+				var policy struct {
+					EnforceMFA bool `gorm:"column:enforce_mfa"`
+				}
+				if pErr := db.Table("rbac_session_policies").Select("enforce_mfa").Where("LOWER(role_name) = LOWER(?)", dbUser.RoleName).First(&policy).Error; pErr == nil && policy.EnforceMFA && strings.TrimSpace(dbUser.MFASecret) == "" {
+					c.JSON(http.StatusForbidden, gin.H{
+						"error":                   "MFA enrollment required",
+						"message":                 "API key ditolak karena role Anda mewajibkan aktivasi 2FA (TOTP) terlebih dahulu.",
+						"mfa_enrollment_required": true,
+					})
+					c.Abort()
+					return
+				}
 				c.Set("user", dbUser.Username)
 				c.Set("username", dbUser.Username)
 				c.Set("role", dbUser.RoleName)
