@@ -236,6 +236,20 @@ func TestMultiChannelMFA_EmailPhoneTelegramEnrollmentAndLoginSendOTP(t *testing.
 	if wBadLoginOTP.Code != http.StatusUnauthorized {
 		t.Fatalf("SECURITY REGRESSION: /api/auth/login/send-otp did not reject wrong password (got %d)", wBadLoginOTP.Code)
 	}
+
+	// 7. Unconfigured SMTP/WhatsApp returns 412 JSON (not 502/503 which Nginx replaces with HTML maintenance page)
+	otpDeliverFn = origDeliver
+	t.Setenv("SMTP_HOST", "")
+	t.Setenv("SMTP_FROM", "")
+	t.Setenv("SMTP_USER", "")
+	wUnconf := doJSONReq(r, http.MethodPost, "/api/auth/mfa/send-otp", map[string]string{
+		"channel":     "email",
+		"destination": "ops2@corp.local",
+		"purpose":     "enroll",
+	})
+	if wUnconf.Code != http.StatusPreconditionFailed {
+		t.Fatalf("expected 412 JSON when SMTP unconfigured, got %d (%s)", wUnconf.Code, wUnconf.Body.String())
+	}
 }
 
 func TestOTPVerifyMismatchBeforeConsumePreservesValidChallenge(t *testing.T) {

@@ -591,7 +591,7 @@ func (h *Handler) Login(c *gin.Context) {
 			masked := MaskDestination(activeChannel, dest)
 			label := ChannelDisplayLabel(activeChannel)
 			if dest == "" {
-				c.JSON(http.StatusServiceUnavailable, gin.H{
+				c.JSON(http.StatusPreconditionFailed, gin.H{
 					"error":        "MFA destination missing",
 					"message":      fmt.Sprintf("Tujuan OTP 2FA (%s) belum terdaftar pada akun ini. Hubungi administrator.", label),
 					"mfa_required": true,
@@ -738,16 +738,17 @@ func (h *Handler) SendLoginOTP(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, ErrOTPProviderNotConfigured) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{
+		c.JSON(http.StatusPreconditionFailed, gin.H{
 			"error":       "OTP provider not configured",
 			"message":     err.Error(),
+			"channel":     activeChannel,
 			"mfa_channel": activeChannel,
 		})
 		return
 	}
 	if err != nil {
 		h.LogAudit(req.UserID, "LOGIN_MFA_SEND_FAILED", req.UserID, err.Error(), c.ClientIP())
-		c.JSON(http.StatusBadGateway, gin.H{
+		c.JSON(http.StatusFailedDependency, gin.H{
 			"error":       "OTP delivery failed",
 			"message":     err.Error(),
 			"mfa_channel": activeChannel,
@@ -1133,7 +1134,7 @@ func (h *Handler) SendMFAOTP(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, ErrOTPProviderNotConfigured) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{
+		c.JSON(http.StatusPreconditionFailed, gin.H{
 			"error":   "OTP provider not configured",
 			"message": err.Error(),
 			"channel": channel,
@@ -1142,7 +1143,7 @@ func (h *Handler) SendMFAOTP(c *gin.Context) {
 	}
 	if err != nil {
 		h.LogAudit(user, "MFA_OTP_SEND_FAILED", user, fmt.Sprintf("Failed sending %s OTP via %s: %v", purpose, channel, err), c.ClientIP())
-		c.JSON(http.StatusBadGateway, gin.H{
+		c.JSON(http.StatusFailedDependency, gin.H{
 			"error":   "OTP delivery failed",
 			"message": err.Error(),
 			"channel": channel,
