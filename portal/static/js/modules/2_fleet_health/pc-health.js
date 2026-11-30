@@ -734,8 +734,6 @@ Object.assign(window.Panels, {
         }
       },
 
-      /* ---- PRINTER (kept as stub for backward compat) ---- */
-
 });
 
 window.Modules["2_fleet_health"]["pc-health"] = window.Panels;

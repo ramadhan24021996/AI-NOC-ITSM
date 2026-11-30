@@ -57,11 +57,11 @@ class HumanPerformanceAnalytics:
         if not self.feedback_log:
             return HumanPerformanceReport(
                 total_feedback=0,
-                acceptance_rate_pct=92.0,
-                rejection_rate_pct=8.0,
-                avg_response_latency_sec=14.5,
-                top_rejection_reasons=["Baseline mock feedback"],
-                intervention_hotspots=["L4 Firewall Modifications"]
+                acceptance_rate_pct=0.0,
+                rejection_rate_pct=0.0,
+                avg_response_latency_sec=0.0,
+                top_rejection_reasons=[],
+                intervention_hotspots=[]
             )
 
         total = len(self.feedback_log)
@@ -72,12 +72,16 @@ class HumanPerformanceAnalytics:
         avg_lat = round(sum(latencies) / len(latencies), 1)
 
         rejections = [f.rejection_reason for f in self.feedback_log if f.rejection_reason]
+        hotspots: List[str] = []
+        for f in self.feedback_log:
+            if f.decision in ("REJECTED", "MODIFIED") and f.ai_recommendation and f.ai_recommendation not in hotspots:
+                hotspots.append(f.ai_recommendation)
 
         return HumanPerformanceReport(
             total_feedback=total,
             acceptance_rate_pct=acc_pct,
             rejection_rate_pct=round(100.0 - acc_pct, 1),
             avg_response_latency_sec=avg_lat,
-            top_rejection_reasons=rejections if rejections else ["No rejections recorded"],
-            intervention_hotspots=["L4 Firewall Modifications", "Level 4 Network Stack Reset"]
+            top_rejection_reasons=rejections,
+            intervention_hotspots=hotspots[:5]
         )

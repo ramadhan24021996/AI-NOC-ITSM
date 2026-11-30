@@ -12,9 +12,9 @@ import logging
 import random
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
-from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig, MockOutputSynthesizer
+from adapters.output_synthesizer import OutputAdapterFacade, OutputSynthesizerInterface, SynthesizerConfig
 from evaluation.categorized_golden_dataset import CategorizedGoldenDatasetEvaluator, FormalAIMetricsResult
 
 logger = logging.getLogger("PromptCanaryDeployer")
@@ -36,21 +36,28 @@ class RegressionTestResult:
 class RegressionTestRunner:
     """Enforces Golden Dataset Regression Testing before deploying new prompt versions."""
 
-    def __init__(self, evaluator: Optional[CategorizedGoldenDatasetEvaluator] = None):
+    def __init__(
+        self,
+        evaluator: Optional[CategorizedGoldenDatasetEvaluator] = None,
+        synthesizer_factory: Optional[Callable[[SynthesizerConfig], OutputSynthesizerInterface]] = None,
+    ):
         self.evaluator = evaluator or CategorizedGoldenDatasetEvaluator()
+        self.synthesizer_factory = synthesizer_factory
 
     def run_regression_test(self, prod_version: str = "v1.2", canary_version: str = "v2.0") -> RegressionTestResult:
         """Executes regression test comparing prod prompt vs canary prompt."""
         # 1. Evaluate Prod Prompt
         cfg_prod = SynthesizerConfig(prompt_version=prod_version)
-        facade_prod = OutputAdapterFacade(config=cfg_prod, synthesizer=MockOutputSynthesizer(cfg_prod))
+        syn_prod = self.synthesizer_factory(cfg_prod) if self.synthesizer_factory else None
+        facade_prod = OutputAdapterFacade(config=cfg_prod, synthesizer=syn_prod)
         res_prod: FormalAIMetricsResult = self.evaluator.run_formal_evaluation(
             facade_prod, prompt_version=prod_version, evaluation_run_id=f"eval-prod-{int(time.time())}"
         )
 
         # 2. Evaluate Canary Prompt
         cfg_canary = SynthesizerConfig(prompt_version=canary_version)
-        facade_canary = OutputAdapterFacade(config=cfg_canary, synthesizer=MockOutputSynthesizer(cfg_canary))
+        syn_canary = self.synthesizer_factory(cfg_canary) if self.synthesizer_factory else None
+        facade_canary = OutputAdapterFacade(config=cfg_canary, synthesizer=syn_canary)
         res_canary: FormalAIMetricsResult = self.evaluator.run_formal_evaluation(
             facade_canary, prompt_version=canary_version, evaluation_run_id=f"eval-canary-{int(time.time())}"
         )

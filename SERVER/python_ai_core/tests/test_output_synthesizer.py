@@ -9,6 +9,7 @@ import tracemalloc
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from adapters.prompt_registry import PromptRegistry
 from adapters.output_synthesizer import (
@@ -16,20 +17,20 @@ from adapters.output_synthesizer import (
     IdempotencyDetector,
     QualityScoreEngine,
     OutputValidator,
-    MockOutputSynthesizer,
     OutputAdapterFacade,
     CompositeConfidenceEngine,
     TelemetryAnomalyExtractor,
     PROMPT_VERSION,
     ADAPTER_VERSION
 )
+from synthesizer_doubles import DeterministicTestSynthesizer
 
 
 class TestEnhancedOutputSynthesizerAdapter(unittest.TestCase):
 
     def setUp(self):
         self.config = SynthesizerConfig(quality_threshold=75.0, min_length_chars=100)
-        self.facade = OutputAdapterFacade(config=self.config, synthesizer=MockOutputSynthesizer(self.config))
+        self.facade = OutputAdapterFacade(config=self.config, synthesizer=DeterministicTestSynthesizer(self.config))
 
     def test_prompt_registry_lookup(self):
         """Test retrieval of versioned prompts from PromptRegistry."""

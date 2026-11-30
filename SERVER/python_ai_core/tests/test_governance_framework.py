@@ -8,11 +8,13 @@ import os
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from governance.human_review_queue import HumanReviewQueue, ReviewTriggerReason
 from evaluation.categorized_golden_dataset import CategorizedGoldenDatasetEvaluator, FormalAIMetricsResult
 from governance.prompt_canary_deployer import RegressionTestRunner, PromptCanaryDeployer
-from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig, MockOutputSynthesizer
+from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig
+from synthesizer_doubles import DeterministicTestSynthesizer
 
 
 class TestGovernanceFramework(unittest.TestCase):
@@ -20,7 +22,9 @@ class TestGovernanceFramework(unittest.TestCase):
     def setUp(self):
         self.review_queue = HumanReviewQueue()
         self.categorized_evaluator = CategorizedGoldenDatasetEvaluator()
-        self.regression_runner = RegressionTestRunner(self.categorized_evaluator)
+        self.regression_runner = RegressionTestRunner(
+            self.categorized_evaluator, synthesizer_factory=DeterministicTestSynthesizer
+        )
         self.canary_deployer = PromptCanaryDeployer(prod_version="v1.2", canary_version="v2.0", canary_weight_percent=10.0)
 
     def test_human_review_queue_trigger_rules(self):
@@ -52,7 +56,7 @@ class TestGovernanceFramework(unittest.TestCase):
     def test_categorized_golden_dataset_formal_metrics(self):
         """Verify evaluation across 360 cases (8 incident categories) and formal AI metrics calculation."""
         config = SynthesizerConfig(quality_threshold=75.0)
-        facade = OutputAdapterFacade(config=config, synthesizer=MockOutputSynthesizer(config))
+        facade = OutputAdapterFacade(config=config, synthesizer=DeterministicTestSynthesizer(config))
 
         res: FormalAIMetricsResult = self.categorized_evaluator.run_formal_evaluation(
             facade, prompt_version="v1.2", evaluation_run_id="eval-2026-07-21"

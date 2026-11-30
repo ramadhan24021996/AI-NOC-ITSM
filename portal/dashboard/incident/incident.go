@@ -4527,7 +4527,7 @@ func (h *Handler) ReplaySchemaValidation(c *gin.Context) {
 			return
 		}
 	} else {
-		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Schema validation log record not found (mock mode)"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "error": "Database connection unavailable"})
 		return
 	}
 

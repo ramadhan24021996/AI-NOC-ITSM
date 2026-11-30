@@ -8,9 +8,9 @@ across identical incident inputs to evaluate quality improvements and select opt
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig, MockOutputSynthesizer
+from adapters.output_synthesizer import OutputAdapterFacade, OutputSynthesizerInterface, SynthesizerConfig
 from evaluation.golden_dataset_evaluator import GoldenDatasetEvaluator
 
 logger = logging.getLogger("PromptABTester")
@@ -32,19 +32,26 @@ class ABTestResult:
 class PromptABTester:
     """Automated A/B Testing Engine for Prompt Versions."""
 
-    def __init__(self, evaluator: Optional[GoldenDatasetEvaluator] = None):
+    def __init__(
+        self,
+        evaluator: Optional[GoldenDatasetEvaluator] = None,
+        synthesizer_factory: Optional[Callable[[SynthesizerConfig], OutputSynthesizerInterface]] = None,
+    ):
         self.evaluator = evaluator or GoldenDatasetEvaluator()
+        self.synthesizer_factory = synthesizer_factory
 
     def compare_prompts(self, version_a: str = "v1.2", version_b: str = "v2.0") -> ABTestResult:
         """Executes golden benchmark for Version A vs Version B and compares scores."""
         # 1. Config A
         cfg_a = SynthesizerConfig(prompt_version=version_a)
-        facade_a = OutputAdapterFacade(config=cfg_a, synthesizer=MockOutputSynthesizer(cfg_a))
+        syn_a = self.synthesizer_factory(cfg_a) if self.synthesizer_factory else None
+        facade_a = OutputAdapterFacade(config=cfg_a, synthesizer=syn_a)
         res_a = self.evaluator.run_full_benchmark(facade_a)
 
         # 2. Config B
         cfg_b = SynthesizerConfig(prompt_version=version_b)
-        facade_b = OutputAdapterFacade(config=cfg_b, synthesizer=MockOutputSynthesizer(cfg_b))
+        syn_b = self.synthesizer_factory(cfg_b) if self.synthesizer_factory else None
+        facade_b = OutputAdapterFacade(config=cfg_b, synthesizer=syn_b)
         res_b = self.evaluator.run_full_benchmark(facade_b)
 
         score_a = res_a.get("average_quality_score", 0.0)

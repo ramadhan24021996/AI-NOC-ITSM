@@ -9,6 +9,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from adapters.prompt_registry import PromptRegistry, PromptStatus
 from governance.human_review_queue import HumanReviewQueue, ReviewTriggerReason, SeverityLevel
@@ -16,7 +17,8 @@ from evaluation.categorized_golden_dataset import CategorizedGoldenDatasetEvalua
 from governance.drift_detection import DriftDetectionEngine
 from evaluation.provider_benchmark import ProviderBenchmarkEngine
 from evaluation.incident_replay import AIIncidentReplayEngine
-from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig, MockOutputSynthesizer
+from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig
+from synthesizer_doubles import DeterministicTestSynthesizer
 
 
 class TestPhase3Hardening(unittest.TestCase):
@@ -25,7 +27,7 @@ class TestPhase3Hardening(unittest.TestCase):
         self.review_queue = HumanReviewQueue()
         self.drift_engine = DriftDetectionEngine(alert_threshold_pct=5.0)
         self.provider_bench = ProviderBenchmarkEngine()
-        self.replay_engine = AIIncidentReplayEngine()
+        self.replay_engine = AIIncidentReplayEngine(synthesizer_factory=DeterministicTestSynthesizer)
 
     def test_prompt_registry_rich_metadata(self):
         """Verify prompt registry metadata, changelogs, and status."""
@@ -68,7 +70,7 @@ class TestPhase3Hardening(unittest.TestCase):
         cases = CategorizedGoldenDatasetGenerator.generate_300_cases()[:20]
         evaluator = CategorizedGoldenDatasetEvaluator(cases=cases)
         config = SynthesizerConfig(quality_threshold=75.0)
-        facade = OutputAdapterFacade(config=config, synthesizer=MockOutputSynthesizer(config))
+        facade = OutputAdapterFacade(config=config, synthesizer=DeterministicTestSynthesizer(config))
 
         res = evaluator.run_formal_evaluation(facade, prompt_version="v1.2")
         self.assertEqual(res.total_cases_evaluated, 20)

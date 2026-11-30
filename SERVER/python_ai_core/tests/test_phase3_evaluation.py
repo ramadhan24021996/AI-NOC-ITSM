@@ -8,24 +8,26 @@ import os
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from evaluation.golden_dataset_evaluator import GoldenDatasetEvaluator, GoldenIncidentCase
 from adapters.prompt_ab_tester import PromptABTester
 from evaluation.operator_feedback_tuner import OperatorFeedbackTuner
-from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig, MockOutputSynthesizer
+from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig
+from synthesizer_doubles import DeterministicTestSynthesizer
 
 
 class TestPhase3ContinuousEvaluation(unittest.TestCase):
 
     def setUp(self):
         self.evaluator = GoldenDatasetEvaluator()
-        self.ab_tester = PromptABTester(self.evaluator)
+        self.ab_tester = PromptABTester(self.evaluator, synthesizer_factory=DeterministicTestSynthesizer)
         self.feedback_tuner = OperatorFeedbackTuner()
 
     def test_golden_dataset_evaluation(self):
         """Verify Golden Dataset Benchmark execution and quality metrics calculation."""
         config = SynthesizerConfig(quality_threshold=75.0)
-        facade = OutputAdapterFacade(config=config, synthesizer=MockOutputSynthesizer(config))
+        facade = OutputAdapterFacade(config=config, synthesizer=DeterministicTestSynthesizer(config))
 
         benchmark_res = self.evaluator.run_full_benchmark(facade)
         self.assertEqual(benchmark_res["total_golden_cases"], 3)

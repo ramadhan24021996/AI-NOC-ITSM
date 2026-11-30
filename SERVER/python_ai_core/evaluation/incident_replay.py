@@ -8,9 +8,9 @@ to visualize and compare RCA outputs without impacting live production.
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from adapters.output_synthesizer import OutputAdapterFacade, SynthesizerConfig, MockOutputSynthesizer
+from adapters.output_synthesizer import OutputAdapterFacade, OutputSynthesizerInterface, SynthesizerConfig
 from adapters.prompt_registry import PromptRegistry
 
 logger = logging.getLogger("AIIncidentReplayEngine")
@@ -36,8 +36,13 @@ class IncidentReplayResult:
 class AIIncidentReplayEngine:
     """Replay Engine for historical incident evaluation across prompt iterations."""
 
-    def __init__(self, target_versions: Optional[List[str]] = None):
+    def __init__(
+        self,
+        target_versions: Optional[List[str]] = None,
+        synthesizer_factory: Optional[Callable[[SynthesizerConfig], OutputSynthesizerInterface]] = None,
+    ):
         self.target_versions = target_versions or ["v1.0", "v1.2", "v2.0"]
+        self.synthesizer_factory = synthesizer_factory
 
     def replay_incident(
         self,
@@ -52,7 +57,8 @@ class AIIncidentReplayEngine:
 
         for version in self.target_versions:
             cfg = SynthesizerConfig(prompt_version=version)
-            facade = OutputAdapterFacade(config=cfg, synthesizer=MockOutputSynthesizer(cfg))
+            syn = self.synthesizer_factory(cfg) if self.synthesizer_factory else None
+            facade = OutputAdapterFacade(config=cfg, synthesizer=syn)
 
             t0 = time.perf_counter()
             resp = facade.process(

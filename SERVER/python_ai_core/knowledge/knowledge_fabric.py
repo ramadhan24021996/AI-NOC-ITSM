@@ -420,10 +420,7 @@ class KnowledgeFabric:
             updated_count = 0
             with self._conn.cursor() as cur:
                 for doc in vendor_docs.get("documents", []):
-                    # Ensure embedding is processed before inserting (using placeholder or actual RAG generation if integrated)
-                    # For now we insert without embedding or with a dummy [0]*768 if required, 
-                    # but typically knowledge_vectors requires pgvector embedding.
-                    # As a pure auto-update sync, we flag it as VENDOR_DOC.
+                    # Persist VENDOR_DOC record; compute/attach real vector embeddings in the RAG sync pipeline rather than fabricated zero vectors.
                     cur.execute("""
                         INSERT INTO knowledge_vectors (incident_id, title, symptoms, resolution, status, tags, freshness_score)
                         VALUES (%s, %s, %s, %s, 'VENDOR_DOC', %s, 1.0)
