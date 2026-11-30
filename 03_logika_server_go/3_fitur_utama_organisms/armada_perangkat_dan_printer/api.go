@@ -46,8 +46,8 @@ func NewHandler(db *gorm.DB, rdb *redis.Client, natsConn *nats.Conn, baseDir str
 
 func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	// Serve static files for agent distribution downloads
-	r.Static("/05_SIAP_DISTRIBUSI", "./CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI")
-	r.Static("/CLIENT_DISTRIBUSI_GO", "./CLIENT_DISTRIBUSI_GO")
+	r.Static("/05_SIAP_DISTRIBUSI", "./02_program_siap_jalan_apps/paket_siap_sebar_dist")
+	r.Static("/02_program_siap_jalan_apps/paket_siap_sebar_dist", "./02_program_siap_jalan_apps/paket_siap_sebar_dist")
 
 	r.GET("/health", h.Health)
 	r.GET("/api/health", h.Health)

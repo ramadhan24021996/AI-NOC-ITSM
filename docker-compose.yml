@@ -110,7 +110,7 @@ services:
   ingestion-server:
     build:
       context: .
-      dockerfile: SERVER/go_core/Dockerfile
+      dockerfile: 02_program_siap_jalan_apps/server_penerima_data_ingestion/Dockerfile
     container_name: osi-ingestion-server
     restart: always
     security_opt:
@@ -142,7 +142,7 @@ services:
         condition: service_healthy
     volumes:
       - ./build/bin/ingestion_server:/app/ingestion_server:ro
-      - ./CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI:/app/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI:ro
+      - ./02_program_siap_jalan_apps/paket_siap_sebar_dist:/app/02_program_siap_jalan_apps/paket_siap_sebar_dist:ro
     networks:
       - osi-backend
     logging:
@@ -154,7 +154,7 @@ services:
   scheduler-service:
     build:
       context: .
-      dockerfile: SERVER/go_core/Dockerfile
+      dockerfile: 02_program_siap_jalan_apps/server_penerima_data_ingestion/Dockerfile
     container_name: osi-scheduler-service
     restart: always
     security_opt:
@@ -203,7 +203,7 @@ services:
       - ./portal/remote_settings.json:/app/remote_settings.json:rw
       - ./portal/ai_config.json:/app/ai_config.json:rw
       # [T-11 / TEMUAN-2] Scoped read-only subfolder mounts (never mount root repo or .env)
-      - ./CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI:/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI:ro
+      - ./02_program_siap_jalan_apps/paket_siap_sebar_dist:/app/workspace/02_program_siap_jalan_apps/paket_siap_sebar_dist:ro
       - ./SERVER/python_ai_core:/app/workspace/SERVER/python_ai_core:ro
     environment:
       - DB_HOST=${DB_HOST:-postgres}
@@ -284,7 +284,7 @@ services:
   telegram-bot-listener:
     build:
       context: .
-      dockerfile: SERVER/go_core/telegram_bot/Dockerfile
+      dockerfile: 02_program_siap_jalan_apps/bot_notifikasi_telegram/Dockerfile
     container_name: osi-telegram-bot
     restart: always
     security_opt:
@@ -615,7 +615,7 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
-      - ./CLIENT_DISTRIBUSI_GO:/dist:ro
+      - ./02_program_siap_jalan_apps/paket_siap_sebar_dist:/dist:ro
     networks:
       - osi-backend
 

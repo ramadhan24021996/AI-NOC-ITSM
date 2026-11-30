@@ -44,20 +44,22 @@ func (h *Handler) DownloadOTABinary(c *gin.Context) {
 	var relPath string
 
 	if strings.Contains(strings.ToLower(platform), "win") {
-		relPath = "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI/agent.exe"
+		relPath = "02_program_siap_jalan_apps/paket_siap_sebar_dist/agent.exe"
 		filename = "agent.exe"
 	} else {
-		relPath = "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI/osi_linux_agent"
+		relPath = "02_program_siap_jalan_apps/paket_siap_sebar_dist/osi_linux_agent"
 		filename = "osi_linux_agent"
 	}
 
 	candidates := []string{
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/linux_agent", "osi-agent"),
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/linux_agent", "linux_agent"),
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/agen_linux_endpoint", "osi-agent"),
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/agen_linux_endpoint", "linux_agent"),
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", "osi_linux_agent"),
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", "linux_agent"),
 		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", "osi_linux_agent"),
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", "linux_agent"),
 		filepath.Join(h.baseDir, "portal/ota_binaries", filename),
+		filepath.Join("/app/workspace/02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
 		filepath.Join("/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
 		filepath.Join(".", relPath),
 		filepath.Join("portal/ota_binaries", filename),
@@ -126,17 +128,19 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 
 	platform := "linux"
 	filename := "osi_linux_agent"
-	relPath := "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI/osi_linux_agent"
+	relPath := "02_program_siap_jalan_apps/paket_siap_sebar_dist/osi_linux_agent"
 	if !isLinux {
 		platform = "windows"
 		filename = "agent.exe"
-		relPath = "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI/agent.exe"
+		relPath = "02_program_siap_jalan_apps/paket_siap_sebar_dist/agent.exe"
 	}
 
 	candidates := []string{
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
+		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", "linux_agent"),
 		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", "linux_agent"),
 		filepath.Join(h.baseDir, "portal/ota_binaries", filename),
+		filepath.Join("/app/workspace/02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
 		filepath.Join("/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
 		filepath.Join(".", relPath),
 		filepath.Join("portal/ota_binaries", filename),

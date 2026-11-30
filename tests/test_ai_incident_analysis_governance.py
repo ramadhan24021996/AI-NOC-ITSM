@@ -364,19 +364,19 @@ def test_ws_ia8_distribution_pipeline_and_agent_mesh():
     assert "hardware_info->>'os'" in ace_src
 
     # 3. Dynamic SHA-256 Checksums in Auto-Upgrade Service
-    upgrade_src = (REPO_ROOT / "SERVER/go_core/ingestion/autoupgrade_service.go").read_text(encoding="utf-8")
+    upgrade_src = (REPO_ROOT / "03_logika_server_go/4_pintu_api_dan_satpam_templates/ingestion/autoupgrade_service.go").read_text(encoding="utf-8")
     assert "CalculateFileSHA256" in upgrade_src
     assert "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" not in upgrade_src
 
     # 4. Distribution Agent Real OS Command Execution (Axiom Rule #6)
-    sub_src = (REPO_ROOT / "CLIENT_DISTRIBUSI_GO/agent/remediation_subscriber.go").read_text(encoding="utf-8")
+    sub_src = (REPO_ROOT / "02_program_siap_jalan_apps/agen_windows_endpoint/remediation_subscriber.go").read_text(encoding="utf-8")
     assert "executeAgentCommand(cmd.ActionType, cmd.Params)" in sub_src
     assert 'if statusStr == "success" {' in sub_src
     assert 's.sendACK(cmd.CommandID, "ACK_SUCCESS"' in sub_src
     assert 's.sendACK(cmd.CommandID, "ACK_FAILED"' in sub_src
 
     # 5. Linux Agent Capability Manifest Playbook Registration
-    linux_src = (REPO_ROOT / "CLIENT_DISTRIBUSI_GO/linux_agent/main.go").read_text(encoding="utf-8")
+    linux_src = (REPO_ROOT / "02_program_siap_jalan_apps/agen_linux_endpoint/command_server.go").read_text(encoding="utf-8")
     assert "CLEAR_SPOOLER" in linux_src
     assert "RESTART_SPOOLER" in linux_src
     assert "EXECUTE_PLAYBOOK_L3_ROUTE_FLUSH" in linux_src
@@ -578,13 +578,17 @@ def test_ws_ia10_five_sovereign_pillars():
 
     # ── PILLAR 5: Disconnected Edge Autonomy & Local Offline Survivability ───
     # Verify Go Agent source implementation of offline survivability
-    edge_src = (REPO_ROOT / "CLIENT_DISTRIBUSI_GO/agent/edge_anomaly_watcher.go").read_text(encoding="utf-8")
+    edge_src = (REPO_ROOT / "02_program_siap_jalan_apps/agen_windows_endpoint/edge_anomaly_watcher.go").read_text(encoding="utf-8")
     assert "func (w *EdgeAnomalyWatcher) UpdateWANStatus(connected bool)" in edge_src
     assert "func (w *EdgeAnomalyWatcher) IsWANDisconnected() bool" in edge_src
     assert "3*time.Minute" in edge_src
     assert "sc query spooler" in edge_src
 
-    remed_src = (REPO_ROOT / "CLIENT_DISTRIBUSI_GO/agent/remediation_subscriber.go").read_text(encoding="utf-8")
+    remed_src = (
+        (REPO_ROOT / "02_program_siap_jalan_apps/agen_windows_endpoint/remediation_idempotency.go").read_text(encoding="utf-8")
+        + "\n"
+        + (REPO_ROOT / "02_program_siap_jalan_apps/agen_windows_endpoint/remediation_subscriber.go").read_text(encoding="utf-8")
+    )
     assert "CREATE TABLE IF NOT EXISTS offline_remediation_evidence" in remed_src
     assert "func (s *AgentRemediationSubscriber) RecordOfflineEvidence" in remed_src
     assert "func (s *AgentRemediationSubscriber) SyncOfflineEvidence() int" in remed_src

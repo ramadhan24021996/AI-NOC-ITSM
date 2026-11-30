@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"go_incident_analysis/SERVER/go_core/security"
+	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/security"
 	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/agentkey"
 	"go_incident_analysis/03_logika_server_go/4_pintu_api_dan_satpam_templates/middleware"
 	"net"

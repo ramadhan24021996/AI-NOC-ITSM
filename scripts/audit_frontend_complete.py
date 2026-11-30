@@ -159,7 +159,7 @@ for root, dirs, files in os.walk(WEB_DIR):
         if file.endswith((".html", ".js", ".css", ".json", ".md")):
             files_to_scan.append(os.path.join(root, file))
 
-for root, dirs, files in os.walk(os.path.join(BASE_DIR, "CLIENT_DISTRIBUSI_GO", "browser_extension")):
+for root, dirs, files in os.walk(os.path.join(BASE_DIR, "02_program_siap_jalan_apps", "ekstensi_browser")):
     for file in files:
         if file.endswith((".html", ".js", ".css", ".json")):
             files_to_scan.append(os.path.join(root, file))

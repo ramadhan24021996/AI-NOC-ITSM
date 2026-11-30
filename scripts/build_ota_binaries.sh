@@ -7,19 +7,19 @@
 set -e
 
 WORKSPACE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT_DIR="${WORKSPACE_DIR}/portal/ota_binaries"
+OUTPUT_DIR="${WORKSPACE_DIR}/02_program_siap_jalan_apps/paket_siap_sebar_dist"
 
 echo "[OTA BUILD] Target Directory: ${OUTPUT_DIR}"
 mkdir -p "${OUTPUT_DIR}"
 
 # 1. Compile Linux Agent
 echo "[OTA BUILD] Compiling Linux Agent (linux/amd64)..."
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o "${OUTPUT_DIR}/linux_agent" "${WORKSPACE_DIR}/CLIENT_DISTRIBUSI_GO/linux_agent"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o "${OUTPUT_DIR}/linux_agent" "${WORKSPACE_DIR}/02_program_siap_jalan_apps/agen_linux_endpoint"
 chmod +x "${OUTPUT_DIR}/linux_agent"
 
 # 2. Compile Windows Agent
 echo "[OTA BUILD] Compiling Windows Agent (windows/amd64)..."
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o "${OUTPUT_DIR}/windows_agent.exe" "${WORKSPACE_DIR}/CLIENT_DISTRIBUSI_GO/agent"
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o "${OUTPUT_DIR}/windows_agent.exe" "${WORKSPACE_DIR}/02_program_siap_jalan_apps/agen_windows_endpoint"
 
 # 3. Compute SHA-256 Checksums
 LINUX_HASH=$(sha256sum "${OUTPUT_DIR}/linux_agent" | awk '{print $1}')

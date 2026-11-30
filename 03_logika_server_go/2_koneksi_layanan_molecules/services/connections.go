@@ -14,8 +14,8 @@ import (
 	nats "github.com/nats-io/nats.go"
 	"gorm.io/gorm"
 
-	"go_incident_analysis/SERVER/go_core/config"
-	"go_incident_analysis/SERVER/go_core/database"
+	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/config"
+	"go_incident_analysis/03_logika_server_go/2_koneksi_layanan_molecules/database"
 )
 
 // PortalServices menyimpan semua shared connection untuk portal.

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
-	"go_incident_analysis/SERVER/go_core/database"
+	"go_incident_analysis/03_logika_server_go/2_koneksi_layanan_molecules/database"
 	"go_incident_analysis/03_logika_server_go/2_koneksi_layanan_molecules/core"
 	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/gateway"
 	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/pengawas_dan_pengetahuan/knowledge"

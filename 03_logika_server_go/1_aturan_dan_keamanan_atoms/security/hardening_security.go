@@ -1,0 +1,216 @@
+package security
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"github.com/gin-gonic/gin"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// CertReloader dynamically reloads TLS certificates without service downtime (Fase 14)
+type CertReloader struct {
+	mu       sync.RWMutex
+	certPath string
+	keyPath  string
+	cert     *tls.Certificate
+	modTime  time.Time
+}
+
+// NewCertReloader creates a new certificate reloader that watches files on request
+func NewCertReloader(certPath, keyPath string) (*CertReloader, error) {
+	reloader := &CertReloader{
+		certPath: certPath,
+		keyPath:  keyPath,
+	}
+	if err := reloader.reload(); err != nil {
+		return nil, err
+	}
+	return reloader, nil
+}
+
+func (cr *CertReloader) reload() error {
+	info, err := os.Stat(cr.certPath)
+	if err != nil {
+		return err
+	}
+
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+
+	// If file has not changed, do nothing
+	if info.ModTime().Equal(cr.modTime) && cr.cert != nil {
+		return nil
+	}
+
+	cert, err := tls.LoadX509KeyPair(cr.certPath, cr.keyPath)
+	if err != nil {
+		return fmt.Errorf("failed to load x509 key pair: %w", err)
+	}
+
+	cr.cert = &cert
+	cr.modTime = info.ModTime()
+	return nil
+}
+
+// GetCertificate implements tls.Config.GetCertificate
+func (cr *CertReloader) GetCertificate(clientHello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	// Try reloading if cert modified
+	_ = cr.reload()
+
+	cr.mu.RLock()
+	defer cr.mu.RUnlock()
+	return cr.cert, nil
+}
+
+// GetServerTLSConfig returns a tls.Config supporting mTLS and dynamic certificate reloading
+func GetServerTLSConfig(certPath, keyPath, caPath string) (*tls.Config, error) {
+	reloader, err := NewCertReloader(certPath, keyPath)
+	if err != nil {
+		return nil, err
+	}
+
+	tlsConfig := &tls.Config{
+		GetCertificate: reloader.GetCertificate,
+		MinVersion:     tls.VersionTLS12,
+		CipherSuites: []uint16{
+			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+		},
+	}
+
+	// Add client verification for mTLS if CA cert is provided
+	if caPath != "" {
+		caCert, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read client CA certificate: %w", err)
+		}
+		caCertPool := x509.NewCertPool()
+		if !caCertPool.AppendCertsFromPEM(caCert) {
+			return nil, errors.New("failed to parse client CA certificate")
+		}
+		tlsConfig.ClientCAs = caCertPool
+		tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+
+	return tlsConfig, nil
+}
+
+// GetClientTLSConfig returns a tls.Config for client agents to verify servers with CA
+func GetClientTLSConfig(caPath, certPath, keyPath string) (*tls.Config, error) {
+	tlsConfig := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+	}
+
+	if caPath != "" {
+		caCert, err := os.ReadFile(caPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read CA certificate: %w", err)
+		}
+		caCertPool := x509.NewCertPool()
+		if !caCertPool.AppendCertsFromPEM(caCert) {
+			return nil, errors.New("failed to parse CA certificate")
+		}
+		tlsConfig.RootCAs = caCertPool
+	}
+
+	if certPath != "" && keyPath != "" {
+		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load client key pair: %w", err)
+		}
+		tlsConfig.Certificates = []tls.Certificate{cert}
+	}
+
+	return tlsConfig, nil
+}
+
+// SecurityHeadersMiddleware injects hardened HTTP security headers (P1-2 CSP/XFO/HSTS).
+func SecurityHeadersMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; script-src-elem 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://i.ytimg.com; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: mediastream:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none';")
+		c.Writer.Header().Set("X-Content-Type-Options", "nosniff")
+		c.Writer.Header().Set("X-Frame-Options", "DENY")
+		c.Writer.Header().Set("X-XSS-Protection", "1; mode=block")
+		c.Writer.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Writer.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		c.Next()
+	}
+}
+
+// WAFMiddleware screens requests for typical SQL injection and Path Traversal indicators
+func WAFMiddleware() gin.HandlerFunc {
+	badPatterns := []string{
+		"union select",
+		"select * from",
+		"insert into",
+		"delete from",
+		"drop table",
+		"' or 1=1",
+		"\" or 1=1",
+		"' or '1'='1",
+		"\" or \"1\"=\"1",
+		"../",
+		"..\\",
+		"/etc/passwd",
+		"boot.ini",
+	}
+
+	return func(c *gin.Context) {
+		// Check URL path
+		path := strings.ToLower(c.Request.URL.Path)
+		for _, p := range badPatterns {
+			if strings.Contains(path, p) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Security violation", "message": "Malicious payload detected in URL"})
+				c.Abort()
+				return
+			}
+		}
+
+		// Check Query Parameters
+		for _, val := range c.Request.URL.Query() {
+			for _, v := range val {
+				vLower := strings.ToLower(v)
+				for _, p := range badPatterns {
+					if strings.Contains(vLower, p) {
+						c.JSON(http.StatusBadRequest, gin.H{"error": "Security violation", "message": "Malicious payload detected in parameters"})
+						c.Abort()
+						return
+					}
+				}
+			}
+		}
+		c.Next()
+	}
+}
+
+// SignAuditPayload signs an audit log entry with HMAC-SHA256 using the global security key
+func SignAuditPayload(payload string) (string, error) {
+	sm, err := GetSecurityManager()
+	if err != nil {
+		return "", err
+	}
+	key := sm.GetKey()
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(payload))
+	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// VerifyAuditPayload verifies if the signature matches the payload
+func VerifyAuditPayload(payload, signature string) (bool, error) {
+	expectedSign, err := SignAuditPayload(payload)
+	if err != nil {
+		return false, err
+	}
+	return hmac.Equal([]byte(expectedSign), []byte(signature)), nil
+}

@@ -13,10 +13,10 @@ import (
 	"github.com/go-redis/redis/v8"
 	"github.com/nats-io/nats.go"
 
-	"go_incident_analysis/SERVER/go_core/ai"
-	"go_incident_analysis/SERVER/go_core/config"
-	"go_incident_analysis/SERVER/go_core/database"
-	"go_incident_analysis/SERVER/go_core/security"
+	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/ai"
+	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/config"
+	"go_incident_analysis/03_logika_server_go/2_koneksi_layanan_molecules/database"
+	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/security"
 
 	// Sub-packages dashboard
 	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/armada_perangkat_dan_printer"

@@ -12,14 +12,14 @@ build: build-server
 
 build-server:
 	@mkdir -p $(BINARY_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/ingestion_server ./SERVER/go_core
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/ingestion_server ./02_program_siap_jalan_apps/server_penerima_data_ingestion
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/portal ./02_program_siap_jalan_apps/server_portal_web
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/secure_relay ./02_program_siap_jalan_apps/server_penghubung_aman
 
 build-agents:
 	@mkdir -p $(BINARY_DIR)
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/agent.exe ./CLIENT_DISTRIBUSI_GO/agent
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/osi-agent ./CLIENT_DISTRIBUSI_GO/linux_agent
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/agent.exe ./02_program_siap_jalan_apps/agen_windows_endpoint
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o $(BINARY_DIR)/osi-agent ./02_program_siap_jalan_apps/agen_linux_endpoint
 
 up: build-server
 	docker compose up -d

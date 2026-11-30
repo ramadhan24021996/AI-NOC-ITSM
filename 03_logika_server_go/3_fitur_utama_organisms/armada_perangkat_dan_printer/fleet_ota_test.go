@@ -33,7 +33,7 @@ func setupTestOTAKeys(t *testing.T) *ecdsa.PublicKey {
 func TestFleetOTAHandlers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tmpDir := t.TempDir()
-	otaDir := filepath.Join(tmpDir, "CLIENT_DISTRIBUSI_GO", "05_SIAP_DISTRIBUSI")
+	otaDir := filepath.Join(tmpDir, "02_program_siap_jalan_apps", "paket_siap_sebar_dist")
 	if err := os.MkdirAll(otaDir, 0o755); err != nil {
 		t.Fatalf("failed to create temp OTA dir: %v", err)
 	}

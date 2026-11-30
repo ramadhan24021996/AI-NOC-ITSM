@@ -24,7 +24,7 @@ fi
 
 # 2. Go AI Engine Rule Tests
 echo "\n[STEP 2] Running Go AI Engine Signature Rules Unit Tests..."
-go test -v ./SERVER/go_core/ai/...
+go test -v ./03_logika_server_go/3_fitur_utama_organisms/ai/...
 echo "✔ PASS: All AI signature rules verified."
 
 # 3. Python API Router & Closed-Loop Engine Test

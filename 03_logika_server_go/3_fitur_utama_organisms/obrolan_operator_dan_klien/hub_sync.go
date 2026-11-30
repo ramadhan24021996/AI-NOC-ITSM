@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"github.com/go-redis/redis/v8"
 	"github.com/nats-io/nats.go"
-	"go_incident_analysis/SERVER/go_core/ai"
+	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/ai"
 	"gorm.io/gorm"
 	"time"
 )

@@ -38,14 +38,14 @@ class ORRGateEvaluator:
         return p.read_text(encoding="utf-8")
 
     def check_orr1_canonical_hmac(self) -> bool:
-        src = self._read("SERVER/go_core/security/command_envelope.go")
+        src = self._read("03_logika_server_go/1_aturan_dan_keamanan_atoms/security/command_envelope.go")
         return "CommandProtocolVersionV2" in src and "VerifyCommandHMACV2" in src
 
     def check_orr2_no_hardcoded_secrets(self) -> bool:
         checked = [
             "03_logika_server_go/4_pintu_api_dan_satpam_templates/server/server_auditor.go",
-            "SERVER/go_core/ingestion/ingestion_server.go",
-            "SERVER/go_core/ingestion/telegram_service.go",
+            "03_logika_server_go/4_pintu_api_dan_satpam_templates/ingestion/ingestion_server.go",
+            "03_logika_server_go/4_pintu_api_dan_satpam_templates/ingestion/telegram_service.go",
         ]
         forbidden = ("ENTERPRISE_AIOPS_SECRET_KEY_V1", "OSI_SUPER_SECRET_KEY_2026")
         for rel in checked:
@@ -95,9 +95,9 @@ class ORRGateEvaluator:
             return True
         cmd = [
             "go", "test", "-race", "-count=1",
-            "./SERVER/go_core/security",
-            "./SERVER/go_core/ingestion",
-            "./SERVER/go_core/telegram_bot",
+            "./03_logika_server_go/1_aturan_dan_keamanan_atoms/security",
+            "./03_logika_server_go/4_pintu_api_dan_satpam_templates/ingestion",
+            "./02_program_siap_jalan_apps/bot_notifikasi_telegram",
             "./03_logika_server_go/4_pintu_api_dan_satpam_templates/middleware",
             "./03_logika_server_go/2_koneksi_layanan_molecules/ldap",
         ]

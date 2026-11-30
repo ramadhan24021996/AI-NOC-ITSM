@@ -5,7 +5,7 @@ import (
 	"github.com/go-redis/redis/v8"
 	"github.com/gorilla/websocket"
 	"github.com/nats-io/nats.go"
-	"go_incident_analysis/SERVER/go_core/ai"
+	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/ai"
 	wsPkg "go_incident_analysis/03_logika_server_go/4_pintu_api_dan_satpam_templates/websocket"
 	"gorm.io/gorm"
 	"sync"

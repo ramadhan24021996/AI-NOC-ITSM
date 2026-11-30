@@ -8,8 +8,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"gorm.io/gorm"
 
-	"go_incident_analysis/SERVER/go_core/ai"
-	"go_incident_analysis/SERVER/go_core/database"
+	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/ai"
+	"go_incident_analysis/03_logika_server_go/2_koneksi_layanan_molecules/database"
 )
 
 // LegacyEventPublisher forwards legacy dashboard chat events into server_ws.
