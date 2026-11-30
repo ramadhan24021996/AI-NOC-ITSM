@@ -13,8 +13,8 @@
   <script src="/static/chart.umd.min.js"></script>
   <!-- SheetJS for Excel export -->
   <script src="/static/xlsx.full.min.js"></script>
-  <!-- DOMPurify for XSS Protection (with fallback) -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
+  <!-- Local fail-closed DOMPurify HTML sanitizer (offline-safe, zero CDN dependency) -->
+  <script src="/static/js/components/atoms/a-dom-purify.js"></script>
   <!-- Flask-SocketIO Client -->
   <script src="/static/socket.io.min.js"></script>
   <!-- Vis Network for DAGs -->
@@ -184,6 +184,13 @@
           <div class="lk-iw">
             <span class="lk-ii" style="display:flex;align-items:center;justify-content:center;color:#60a5fa;"><svg style="width:14px;height:14px;fill:currentColor;" viewBox="0 0 24 24"><path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v2h2v-2h2v-2h-8.35zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg></span>
             <input id="login-pass" type="password" class="lk-if" value="" placeholder="Masukkan password..." autocomplete="new-password" data-passbolt-ignore="true" data-1p-ignore="true" data-lpignore="true" onkeydown="if(event.key==='Enter') doLoginNOC()">
+          </div>
+        </div>
+        <div class="lk-ig" id="login-mfa-group" style="display:none">
+          <div class="lk-il" style="display:flex;align-items:center;"><svg style="width:12px;height:12px;fill:#fbbf24;margin-right:6px;" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg> Authenticator OTP (2FA)</div>
+          <div class="lk-iw">
+            <span class="lk-ii" style="display:flex;align-items:center;justify-content:center;color:#fbbf24;">2FA</span>
+            <input id="login-mfa" type="text" inputmode="numeric" maxlength="6" class="lk-if" value="" placeholder="Kode 6 digit TOTP..." autocomplete="one-time-code" onkeydown="if(event.key==='Enter') doLoginNOC()">
           </div>
         </div>
         <button class="lk-btn" onclick="doLoginNOC()" id="lk-btn" style="display:flex;align-items:center;justify-content:center;gap:8px;">
@@ -365,7 +372,7 @@
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
-          <button class="btn btn-primary btn-sm" id="btn-save-ai-file" onclick="Panels.ai_file_editor.saveFile()">
+          <button class="btn btn-primary btn-sm" id="btn-save-ai-file" onclick="StorageFileOps.save()">
             <i class="fa-solid fa-floppy-disk" style="margin-right:4px;"></i> Simpan
           </button>
           <button class="btn btn-ghost btn-sm" onclick="document.getElementById('modal-ai-file-editor').style.display='none'">
@@ -528,9 +535,9 @@
           </div>
           <div class="submenu">
             <div class="nav-item" data-panel="smart_stream" onclick="Nav.go('smart_stream',this)"><span class="ni"><i
-                  class="fa-solid fa-bolt-lightning" style="color:var(--yellow)"></i></span><span class="lbl">Smart Stream Logs</span></div>
+                  class="fa-solid fa-bolt-lightning" style="color:var(--orange2)"></i></span><span class="lbl">Smart Stream Logs</span></div>
             <div class="nav-item" data-panel="chat" onclick="Nav.go('chat',this)"><span class="ni"><i
-                  class="fa-solid fa-comments" style="color:var(--blue)"></i></span><span class="lbl">Live Chat</span></div>
+                  class="fa-solid fa-comments" style="color:var(--blue)"></i></span><span class="lbl">Live Chat</span><span class="badge bd-bl" id="bdg-chat" style="display:none;margin-left:auto;font-size:10px">0</span></div>
             <div class="nav-item" data-panel="nats_subjects" onclick="Nav.go('nats_subjects',this)"><span class="ni"><i
                   class="fa-solid fa-network-wired" style="color:var(--cyan)"></i></span><span class="lbl">NATS Subjects Telemetry</span></div>
           </div>
@@ -4483,32 +4490,32 @@
         <div id="p-evidence" class="panel">
           <!-- 7. AI Decision Readiness -->
           <div class="card"
-            style="background: linear-gradient(135deg, rgba(34,197,94,0.1), rgba(0,0,0,0)); border-left: 5px solid var(--text-gray);"
+            style="background: linear-gradient(135deg, rgba(34,197,94,0.1), rgba(0,0,0,0)); border-left: 5px solid var(--txt2);"
             id="ev-readiness-card">
-            <div class="card-body" style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="card-body" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
               <div>
                 <div
-                  style="font-size:0.9rem; color:var(--text-gray); text-transform:uppercase; letter-spacing:1px; margin-bottom:4px;">
+                  style="font-size:0.9rem; color:var(--txt2); text-transform:uppercase; letter-spacing:1px; margin-bottom:4px;">
                   AI Status</div>
-                <h2 style="margin:0; font-size:1.8rem; color:var(--text-gray);" id="ev-readiness-status"><i
+                <h2 style="margin:0; font-size:1.8rem; color:var(--txt2);" id="ev-readiness-status"><i
                     class="fa-solid fa-spinner fa-spin" style="margin-right:8px;"></i>MEMUAT READINESS AI ENGINE...</h2>
-                <div style="margin-top:4px; font-size:0.85rem; color:var(--text-gray);" id="ev-readiness-reason">Mengevaluasi jejak bukti &amp; kepatuhan Rule #6...</div>
+                <div style="margin-top:4px; font-size:0.85rem; color:var(--txt2);" id="ev-readiness-reason">Mengevaluasi jejak bukti &amp; kepatuhan Rule #6...</div>
               </div>
-              <div style="display:flex; gap:20px; text-align:right;">
+              <div style="display:flex; gap:20px; text-align:right; flex-wrap:wrap;">
                 <div>
-                  <div style="font-size:0.8rem; color:var(--text-gray)">Quality</div>
+                  <div style="font-size:0.8rem; color:var(--txt2)">Quality</div>
                   <div style="font-size:1.4rem; font-weight:600" id="ev-ready-quality">—</div>
                 </div>
                 <div>
-                  <div style="font-size:0.8rem; color:var(--text-gray)">Confidence</div>
+                  <div style="font-size:0.8rem; color:var(--txt2)">Confidence</div>
                   <div style="font-size:1.4rem; font-weight:600" id="ev-ready-conf">—</div>
                 </div>
                 <div>
-                  <div style="font-size:0.8rem; color:var(--text-gray)">Conflicts</div>
+                  <div style="font-size:0.8rem; color:var(--txt2)">Conflicts</div>
                   <div style="font-size:1.4rem; font-weight:600; color:var(--red)" id="ev-ready-conflicts">—</div>
                 </div>
                 <div>
-                  <div style="font-size:0.8rem; color:var(--text-gray)">Missing</div>
+                  <div style="font-size:0.8rem; color:var(--txt2)">Missing</div>
                   <div style="font-size:1.4rem; font-weight:600; color:var(--orange)" id="ev-ready-missing">—</div>
                 </div>
               </div>
@@ -4526,16 +4533,17 @@
                 style="display:flex; justify-content:center; align-items:center; padding:30px 10px;">
                 <div style="text-align:center;">
                   <div class="tag tag-blue" style="padding:8px 16px; font-size:1rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('ALL')" title="Tampilkan Semua Bukti">RAW: <b id="ev-pipe-raw">—</b></div>
-                  <div style="color:var(--text-gray); margin:4px 0;">&#8595;</div>
+                  <div style="color:var(--txt2); margin:4px 0;">&#8595;</div>
                   <div class="tag tag-purple" style="padding:8px 16px; font-size:1rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('ALL')">NORMALIZED: <b id="ev-pipe-normalized">—</b></div>
-                  <div style="color:var(--text-gray); margin:4px 0;">&#8595;</div>
-                  <div class="tag tag-yellow" style="padding:8px 16px; font-size:1rem; color:#000; cursor:pointer;" onclick="Panels.evidence.filterByStatus('ALL')">VALIDATED: <b id="ev-pipe-validated">—</b></div>
+                  <div style="color:var(--txt2); margin:4px 0;">&#8595;</div>
+                  <div class="tag tag-cyan" style="padding:8px 16px; font-size:1rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('ALL')">VALIDATED: <b id="ev-pipe-validated">—</b></div>
                   <div style="display:flex; justify-content:center; gap:8px; margin-top:15px; flex-wrap:wrap;">
                     <div class="tag tag-green" style="font-size:0.8rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('PASS')">PASS: <b id="ev-pipe-pass">—</b></div>
                     <div class="tag tag-red" style="font-size:0.8rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('CONFLICT')">CONFLICT: <b id="ev-pipe-conflict">—</b></div>
                     <div class="tag tag-orange" style="font-size:0.8rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('STALE')">STALE: <b id="ev-pipe-stale">—</b></div>
                     <div class="tag tag-gray" style="font-size:0.8rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('DUPLICATE')">DUPLICATE: <b id="ev-pipe-duplicate">—</b></div>
                     <div class="tag tag-blue" style="font-size:0.8rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('NEED MORE')">NEED MORE: <b id="ev-pipe-needmore">—</b></div>
+                    <div class="tag tag-red" style="font-size:0.8rem; cursor:pointer;" onclick="Panels.evidence.filterByStatus('REJECTED')">REJECTED: <b id="ev-pipe-rejected">—</b></div>
                   </div>
                 </div>
               </div>
@@ -4543,30 +4551,31 @@
 
             <!-- 5. Statistics & 3. OSI Filter -->
             <div class="card">
-              <div class="card-header">
-                <h3><i class="fa-solid fa-chart-pie" style="color:var(--orange);margin-right:8px"></i>OSI Distribution &
+              <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+                <h3><i class="fa-solid fa-chart-pie" style="color:var(--orange);margin-right:8px"></i>OSI Distribution &amp;
                   Stats</h3>
+                <span class="tag tag-gray" id="gt-stats-scope">24 Jam</span>
               </div>
               <div class="card-body">
                 <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:15px;" id="gt-osi-dist">
-                  <span class="tag" style="border:1px solid var(--border); background:transparent;">Menunggu Distribusi
+                  <span class="tag" style="border:1px solid var(--bd2); background:transparent;">Menunggu Distribusi
                     OSI...</span>
                 </div>
                 <div class="grid-2-eq">
                   <div class="kpi-card kpi-gr" style="padding:10px">
-                    <div class="kpi-label">Validated (Today)</div>
+                    <div class="kpi-label">Validated</div>
                     <div class="kpi-val" id="gt-val-pct">—</div>
                   </div>
                   <div class="kpi-card kpi-rd" style="padding:10px">
-                    <div class="kpi-label">Conflict (Today)</div>
+                    <div class="kpi-label">Conflict</div>
                     <div class="kpi-val" id="gt-conf-pct">—</div>
                   </div>
                   <div class="kpi-card kpi-or" style="padding:10px">
-                    <div class="kpi-label">Need More (Today)</div>
+                    <div class="kpi-label">Need More / Stale</div>
                     <div class="kpi-val" id="gt-need-pct">—</div>
                   </div>
                   <div class="kpi-card kpi-bl" style="padding:10px">
-                    <div class="kpi-label">Rejected (Today)</div>
+                    <div class="kpi-label">Rejected</div>
                     <div class="kpi-val" id="gt-rej-pct">—</div>
                   </div>
                 </div>
@@ -4604,7 +4613,7 @@
                   </thead>
                   <tbody id="tbody-collector-perf">
                     <tr>
-                      <td colspan="4" style="text-align:center;color:var(--text-gray);padding:20px 8px;">
+                      <td colspan="4" style="text-align:center;color:var(--txt2);padding:20px 8px;">
                         <i class="fa-solid fa-spinner fa-spin" style="margin-right:6px"></i> Memuat performa collector...
                       </td>
                     </tr>
@@ -4620,8 +4629,8 @@
               <h3><i class="fa-solid fa-list-check" style="color:var(--blue);margin-right:8px"></i>Evidence Decision Log
               </h3>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                <input id="ev-filter-search" type="text" placeholder="Filter host / trace / reason..." oninput="Panels.evidence.filterByQuery(this.value)" style="padding:4px 8px; font-size:12px; border-radius:4px; border:1px solid var(--bd2); background:var(--bg2); color:var(--txt1);">
-                <select id="ev-filter-status" onchange="Panels.evidence.filterByStatus(this.value)" style="padding:4px 8px; font-size:12px; border-radius:4px; border:1px solid var(--bd2); background:var(--bg2); color:var(--txt1);">
+                <input id="ev-filter-search" type="text" placeholder="Filter host / trace / reason..." oninput="Panels.evidence.filterByQuery(this.value)" style="padding:4px 8px; font-size:12px; border-radius:4px; border:1px solid var(--bd2); background:var(--bg2); color:var(--txt);">
+                <select id="ev-filter-status" onchange="Panels.evidence.filterByStatus(this.value)" style="padding:4px 8px; font-size:12px; border-radius:4px; border:1px solid var(--bd2); background:var(--bg2); color:var(--txt);">
                   <option value="ALL">Semua Status</option>
                   <option value="PASS">PASS</option>
                   <option value="CONFLICT">CONFLICT</option>
@@ -4637,7 +4646,7 @@
             </div>
             <div class="card-body">
               <div class="tbl-wrap">
-                <table id="tbl-evidence-explorer" class="table-hover">
+                <table id="tbl-evidence-explorer">
                   <thead>
                     <tr>
                       <th>Trace ID</th>
@@ -4652,7 +4661,7 @@
                   </thead>
                   <tbody id="tbody-evidence-explorer">
                     <tr>
-                      <td colspan="8" style="text-align:center;color:var(--text-gray)">No evidence data loaded.</td>
+                      <td colspan="8" style="text-align:center;color:var(--txt2)">No evidence data loaded.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -4662,9 +4671,9 @@
 
           <!-- 3. Evidence Timeline & Governance Audit Detail (Sprint R) -->
           <div class="card" id="card-evidence-detail" style="display:none; margin-top:16px;">
-            <div class="card-header">
-              <h3><i class="fa-solid fa-clock-rotate-left" style="color:var(--purple);margin-right:8px"></i>Evidence Timeline & Audit Detail</h3>
-              <button class="btn btn-sm btn-ghost" onclick="document.getElementById('card-evidence-detail').style.display='none'"><i class="fa-solid fa-xmark"></i> Close</button>
+            <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
+              <h3><i class="fa-solid fa-clock-rotate-left" style="color:var(--purple);margin-right:8px"></i>Evidence Timeline &amp; Audit Detail</h3>
+              <button class="btn btn-sm btn-ghost" onclick="Panels.evidence.closeDetail()"><i class="fa-solid fa-xmark"></i> Close</button>
             </div>
             <div class="card-body">
               <div class="grid-2">
@@ -4678,7 +4687,7 @@
                 <!-- Audit Detail -->
                 <div>
                   <h4 style="margin-bottom:12px; color:var(--txt2); font-size:13px; text-transform:uppercase; letter-spacing:0.5px;">Decision Audit Detail</h4>
-                  <table class="table-detail" style="width:100%; font-size:12px;">
+                  <table style="width:100%; font-size:12px;">
                     <tbody id="evidence-audit-detail-tbody">
                       <!-- Populated via JS -->
                     </tbody>
@@ -4699,45 +4708,45 @@
   <div class="kpi-row kpi-row-4 mb-16">
     <div class="kpi-card kpi-cy"><i class="kpi-icon"><i class="fa-solid fa-layer-group" style="color:var(--cyan)"></i></i>
       <div class="kpi-label">Knowledge Sources</div>
-      <div class="kpi-val" id="kc-vec-count">14 / 14</div>
+      <div class="kpi-val" id="kc-vec-count">— / 14</div>
       <div class="kpi-sub">Federated RAG Sources Active</div>
     </div>
     <div class="kpi-card kpi-bl"><i class="kpi-icon"><i class="fa-solid fa-cubes-stacked" style="color:var(--blue)"></i></i>
       <div class="kpi-label">Chunk Count</div>
-      <div class="kpi-val" id="kc-chunk-count">12,850</div>
-      <div class="kpi-sub">Embeddings & KEDB Items</div>
+      <div class="kpi-val" id="kc-chunk-count">—</div>
+      <div class="kpi-sub">Embeddings, Playbooks &amp; KEDB Items</div>
     </div>
     <div class="kpi-card kpi-gr"><i class="kpi-icon"><i class="fa-solid fa-bullseye" style="color:var(--green)"></i></i>
       <div class="kpi-label">Similarity Top-K</div>
-      <div class="kpi-val" id="kc-similarity">99.1%</div>
+      <div class="kpi-val" id="kc-similarity">—</div>
       <div class="kpi-sub">Cross-Validated Precision</div>
     </div>
     <div class="kpi-card kpi-pu"><i class="kpi-icon"><i class="fa-solid fa-network-wired" style="color:var(--purple)"></i></i>
       <div class="kpi-label">n8n GitOps Automation</div>
-      <div class="kpi-val" id="kc-freshness" style="font-size:16px">n8n v4.3 Active</div>
+      <div class="kpi-val" id="kc-freshness" style="font-size:16px">Memuat Status...</div>
       <div class="kpi-sub">Automated 14-Source Sync</div>
     </div>
   </div>
 
   <!-- 14 Enterprise Knowledge Sources Matrix Card -->
   <div class="card mb-16" style="background:rgba(15,23,42,0.8); border-left:4px solid var(--purple)">
-    <div class="card-header" style="justify-content:space-between">
+    <div class="card-header" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
       <h3 style="color:var(--purple)"><i class="fa-solid fa-brain" style="margin-right:8px"></i>14 Enterprise Knowledge Sources Matrix (Phase 2 Platform)</h3>
       <button class="btn btn-primary btn-sm" onclick="Panels.knowledge_center.triggerN8nSync()"><i class="fa-solid fa-diagram-next" style="margin-right:6px"></i> Trigger n8n 14-Source Sync</button>
     </div>
     <div class="card-body">
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; font-size:0.8rem;">
+      <div id="kc-sources-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; font-size:0.8rem;">
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-diagram-project" style="color:var(--cyan)"></i> <b>GraphRAG:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-bug" style="color:var(--red)"></i> <b>KEDB:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-book" style="color:var(--blue)"></i> <b>SOP Repository:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-file-code" style="color:var(--green)"></i> <b>Runbook:</b> Active</div>
-        <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-terminal" style="color:var(--yellow)"></i> <b>Script Store:</b> Active</div>
+        <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-terminal" style="color:var(--orange2)"></i> <b>Script Store:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-sliders" style="color:var(--orange)"></i> <b>Config Baseline:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-file-pdf" style="color:var(--purple)"></i> <b>Vendor Docs:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-history" style="color:var(--cyan)"></i> <b>Incident History:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-user-check" style="color:var(--green)"></i> <b>Operator Feedback:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-database" style="color:var(--blue)"></i> <b>CMDB:</b> Active</div>
-        <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-boxes-stacked" style="color:var(--yellow)"></i> <b>Asset Inventory:</b> Active</div>
+        <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-boxes-stacked" style="color:var(--orange2)"></i> <b>Asset Inventory:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-chart-line" style="color:var(--green)"></i> <b>Metrics:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-camera" style="color:var(--cyan)"></i> <b>Telemetry Snapshot:</b> Active</div>
         <div style="background:rgba(255,255,255,0.05); padding:8px 12px; border-radius:6px;"><i class="fa-solid fa-list-ul" style="color:var(--orange)"></i> <b>Log Index:</b> Active</div>
@@ -4747,8 +4756,8 @@
 
   <!-- Pusat Pencarian SOP & RAG Satu Tempat -->
   <div class="card mb-16" style="background:linear-gradient(135deg, rgba(13,20,33,0.9), rgba(6,182,212,0.06)); border:1px solid var(--cyan)">
-    <div class="card-header" style="justify-content:space-between">
-      <h3 style="color:var(--cyan)"><i class="fa-solid fa-magnifying-glass" style="margin-right:8px"></i>Pusat Pencarian SOP & RAG Knowledge (Single Pane)</h3>
+    <div class="card-header" style="justify-content:space-between; flex-wrap:wrap; gap:8px;">
+      <h3 style="color:var(--cyan)"><i class="fa-solid fa-magnifying-glass" style="margin-right:8px"></i>Pusat Pencarian SOP &amp; RAG Knowledge (Single Pane)</h3>
       <button class="btn btn-primary btn-sm" onclick="Panels.knowledge_center.reindex()"><i class="fa-solid fa-rotate" style="margin-right:6px"></i> Reindex RAG Vectors</button>
     </div>
     <div class="card-body">
@@ -4756,12 +4765,12 @@
         <input class="inp" id="kc-search-input" placeholder="Ketik kata kunci SOP, insiden, atau perintah pemulihan (contoh: NATS Offline, CPU High, Printer Spooler)..." style="font-size:13px; padding:10px 14px" onkeyup="if(event.key==='Enter') Panels.knowledge_center.search()">
         <button class="btn btn-primary" onclick="Panels.knowledge_center.search()" style="background:var(--cyan); border:none; padding:0 20px; font-weight:600"><i class="fa-solid fa-magnifying-glass" style="margin-right:6px"></i> Cari SOP</button>
       </div>
-      <div style="display:flex; gap:8px; align-items:center; font-size:11px; color:var(--txt3)">
+      <div style="display:flex; gap:8px; align-items:center; font-size:11px; color:var(--txt3); flex-wrap:wrap;" id="kc-filter-pills">
         <span>Filter Kategori:</span>
-        <span class="tag tag-blue" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('ALL')">Semua (All)</span>
-        <span class="tag tag-green" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('SOP')">SOP Lifecycle</span>
-        <span class="tag tag-purple" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('RCA')">RCA Postmortem</span>
-        <span class="tag tag-orange" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('PLAYBOOK')">Playbook</span>
+        <span class="tag tag-blue" data-kc-filter="ALL" style="cursor:pointer; outline:2px solid var(--cyan);" onclick="Panels.knowledge_center.setFilter('ALL')">Semua (All)</span>
+        <span class="tag tag-green" data-kc-filter="SOP" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('SOP')">SOP Lifecycle</span>
+        <span class="tag tag-purple" data-kc-filter="RCA" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('RCA')">RCA Postmortem</span>
+        <span class="tag tag-orange" data-kc-filter="PLAYBOOK" style="cursor:pointer" onclick="Panels.knowledge_center.setFilter('PLAYBOOK')">Playbook</span>
       </div>
     </div>
   </div>
@@ -4770,20 +4779,20 @@
   <div class="grid-2-eq mb-16">
     <div class="card">
       <div class="card-header">
-        <h3><i class="fa-solid fa-list-check" style="color:var(--green);margin-right:8px"></i>Hasil Pencarian SOP & Vektor</h3>
+        <h3><i class="fa-solid fa-list-check" style="color:var(--green);margin-right:8px"></i>Hasil Pencarian SOP &amp; Vektor</h3>
         <span class="badge bd-gr" id="kc-search-count">0 Ditemukan</span>
       </div>
       <div class="card-body" id="kc-search-results" style="max-height:380px; overflow-y:auto">
         <div style="text-align:center; padding:30px; color:var(--txt3)">
           <i class="fa-solid fa-book-open" style="font-size:32px; margin-bottom:10px; color:var(--cyan); opacity:0.5"></i>
-          <div>Gunakan kolom pencarian diatas untuk menemukan SOP & dokumen RAG secara instan dari satu tempat.</div>
+          <div>Gunakan kolom pencarian diatas untuk menemukan SOP &amp; dokumen RAG secara instan dari satu tempat.</div>
         </div>
       </div>
     </div>
 
     <div class="card">
       <div class="card-header">
-        <h3><i class="fa-solid fa-file-circle-check" style="color:var(--blue);margin-right:8px"></i>Daftar SOP Aktif & Auto-Generated</h3>
+        <h3><i class="fa-solid fa-file-circle-check" style="color:var(--blue);margin-right:8px"></i>Daftar SOP Aktif &amp; Auto-Generated</h3>
         <span class="badge bd-bl" id="kc-sop-total">—</span>
       </div>
       <div class="card-body" id="kc-active-sop-list" style="max-height:380px; overflow-y:auto">
@@ -4800,37 +4809,37 @@
   <div class="card" style="background: linear-gradient(135deg, rgba(59,130,246,0.15), rgba(15,23,42,0.8)); border-left: 5px solid var(--blue); margin-bottom: 16px;">
     <div class="card-body" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:15px;">
       <div>
-        <div style="font-size:0.8rem; color:var(--text-gray); text-transform:uppercase; letter-spacing:1.5px; margin-bottom:4px;">
+        <div style="font-size:0.8rem; color:var(--txt2); text-transform:uppercase; letter-spacing:1.5px; margin-bottom:4px;">
           GraphRAG L1-L7 Enterprise Topology Engine v3.6
         </div>
         <h2 style="margin:0; font-size:1.8rem; color:var(--blue); display:flex; align-items:center; gap:10px;">
-          <i class="fa-solid fa-diagram-project"></i> Knowledge Graph & RCA Engine
+          <i class="fa-solid fa-diagram-project"></i> Knowledge Graph &amp; RCA Engine
         </h2>
-        <div style="margin-top:6px; font-size:0.85rem; color:var(--text-gray); display:flex; align-items:center; gap:12px;">
-          <span><i class="fa-solid fa-code-branch" style="color:var(--cyan)"></i> <b>Graph Version:</b> <span id="kg-version-tag">v103</span></span>
+        <div style="margin-top:6px; font-size:0.85rem; color:var(--txt2); display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <span><i class="fa-solid fa-code-branch" style="color:var(--cyan)"></i> <b>Graph Version:</b> <span id="kg-version-tag">v1</span></span>
           <span>|</span>
-          <span><i class="fa-solid fa-bolt" style="color:var(--yellow)"></i> <b>Real-time Stream:</b> <span style="color:var(--green)">NATS Active (0ms)</span></span>
+          <span><i class="fa-solid fa-bolt" style="color:var(--orange2)"></i> <b>Real-time Stream:</b> <span id="kg-stream-status" style="color:var(--green)">NATS Active</span></span>
           <span>|</span>
-          <span><i class="fa-solid fa-shield-halved" style="color:var(--purple)"></i> <b>HITL Policy Gate:</b> <span style="color:var(--green)">Enforced (>95% Auto)</span></span>
+          <span><i class="fa-solid fa-shield-halved" style="color:var(--purple)"></i> <b>HITL Policy Gate:</b> <span style="color:var(--green)">Enforced (Rule #6)</span></span>
         </div>
       </div>
       
       <!-- Graph Metrics -->
-      <div style="display:flex; gap:18px; text-align:right;">
+      <div style="display:flex; gap:18px; text-align:right; flex-wrap:wrap;">
         <div>
-          <div style="font-size:0.75rem; color:var(--text-gray); text-transform:uppercase;">Nodes</div>
+          <div style="font-size:0.75rem; color:var(--txt2); text-transform:uppercase;">Nodes</div>
           <div style="font-size:1.3rem; font-weight:700; color:var(--blue)" id="kg-nodes">—</div>
         </div>
         <div>
-          <div style="font-size:0.75rem; color:var(--text-gray); text-transform:uppercase;">Edges</div>
+          <div style="font-size:0.75rem; color:var(--txt2); text-transform:uppercase;">Edges</div>
           <div style="font-size:1.3rem; font-weight:700; color:var(--cyan)" id="kg-edges">—</div>
         </div>
         <div>
-          <div style="font-size:0.75rem; color:var(--text-gray); text-transform:uppercase;">Criticality</div>
+          <div style="font-size:0.75rem; color:var(--txt2); text-transform:uppercase;">Criticality</div>
           <div style="font-size:1.3rem; font-weight:700; color:var(--orange)" id="kg-criticality">—</div>
         </div>
         <div>
-          <div style="font-size:0.75rem; color:var(--text-gray); text-transform:uppercase;">Coverage</div>
+          <div style="font-size:0.75rem; color:var(--txt2); text-transform:uppercase;">Coverage</div>
           <div style="font-size:1.3rem; font-weight:700; color:var(--green)" id="kg-coverage">—</div>
         </div>
       </div>
@@ -4840,16 +4849,16 @@
   <!-- 2. Incident State Machine Stepper -->
   <div class="card" style="margin-bottom: 16px; background: rgba(15,23,42,0.6);">
     <div class="card-body" style="padding:12px 18px;">
-      <div style="font-size:0.8rem; color:var(--text-gray); text-transform:uppercase; margin-bottom:8px; display:flex; justify-content:space-between;">
+      <div style="font-size:0.8rem; color:var(--txt2); text-transform:uppercase; margin-bottom:8px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
         <span><i class="fa-solid fa-timeline"></i> Incident Resolution State Machine</span>
         <span style="color:var(--cyan)" id="kg-active-incident-id">—</span>
       </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; position:relative; overflow-x:auto; padding:6px 0;">
+      <div id="kg-stepper-container" style="display:flex; justify-content:space-between; align-items:center; position:relative; overflow-x:auto; padding:6px 0; gap:4px;">
         <span class="tag tag-green"><i class="fa-solid fa-circle-check"></i> NEW</span> ➔
         <span class="tag tag-green"><i class="fa-solid fa-circle-check"></i> VALIDATING</span> ➔
         <span class="tag tag-green"><i class="fa-solid fa-circle-check"></i> GRAPH_BUILT</span> ➔
-        <span class="tag tag-green"><i class="fa-solid fa-circle-check"></i> RANKING</span> ➔
-        <span class="tag tag-blue"><i class="fa-solid fa-spinner fa-spin"></i> RAG_RUNNING</span> ➔
+        <span class="tag tag-blue"><i class="fa-solid fa-circle-dot"></i> RANKING</span> ➔
+        <span class="tag tag-gray">RAG_RUNNING</span> ➔
         <span class="tag tag-gray">LLM_RUNNING</span> ➔
         <span class="tag tag-gray">EVIDENCE_CHECK</span> ➔
         <span class="tag tag-gray">APPROVED</span> ➔
@@ -4861,15 +4870,15 @@
   <div class="grid-2">
     <!-- Graph Explorer Network Visualizer -->
     <div class="card">
-      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center;">
-        <h3><i class="fa-solid fa-sitemap" style="color:var(--orange);margin-right:8px"></i>Graph Explorer & Live Topology</h3>
+      <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3><i class="fa-solid fa-sitemap" style="color:var(--orange);margin-right:8px"></i>Graph Explorer &amp; Live Topology</h3>
         <div style="display:flex; gap:8px;">
-          <button class="tag tag-blue" onclick="Panels.kgraph.triggerDiscovery()"><i class="fa-solid fa-rotate"></i> Sync Topology</button>
-          <button class="tag tag-purple" onclick="Panels.kgraph.openRollbackModal()"><i class="fa-solid fa-clock-rotate-left"></i> Rollback</button>
+          <button class="tag tag-blue" style="cursor:pointer;" onclick="Panels.kgraph.triggerDiscovery()"><i class="fa-solid fa-rotate"></i> Sync Topology</button>
+          <button class="tag tag-purple" style="cursor:pointer;" onclick="Panels.kgraph.openRollbackModal()"><i class="fa-solid fa-clock-rotate-left"></i> Rollback</button>
         </div>
       </div>
       <div class="card-body" style="padding:0; height:520px; position:relative;">
-        <div id="kgraph-network-map" style="width:100%; height:100%; background:var(--bg-lighter);"></div>
+        <div id="kgraph-network-map" style="width:100%; height:100%; background:var(--bg3);"></div>
       </div>
     </div>
 
@@ -4877,12 +4886,12 @@
       <!-- Multi-Factor Graph Ranking & Centrality -->
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header">
-          <h3><i class="fa-solid fa-chart-simple" style="color:var(--cyan);margin-right:8px"></i>Top Centrality & Multi-Factor Graph Ranking</h3>
+          <h3><i class="fa-solid fa-chart-simple" style="color:var(--cyan);margin-right:8px"></i>Top Centrality &amp; Multi-Factor Graph Ranking</h3>
         </div>
         <div class="card-body" style="padding:12px; max-height:200px; overflow-y:auto;">
           <table style="width:100%; font-size:0.85rem; border-collapse:collapse;">
             <thead>
-              <tr style="border-bottom:1px solid rgba(255,255,255,0.1); color:var(--text-gray); text-align:left;">
+              <tr style="border-bottom:1px solid var(--bd2); color:var(--txt2); text-align:left;">
                 <th>Node ID</th>
                 <th>Layer</th>
                 <th>PageRank</th>
@@ -4892,7 +4901,7 @@
             </thead>
             <tbody id="kg-centrality-tbody">
               <tr>
-                <td colspan="5" style="text-align:center;color:var(--text-gray);"><i class="fa-solid fa-spinner fa-spin" style="margin-right:8px;"></i>Memuat analisis centrality...</td>
+                <td colspan="5" style="text-align:center;color:var(--txt2);"><i class="fa-solid fa-spinner fa-spin" style="margin-right:8px;"></i>Memuat analisis centrality...</td>
               </tr>
             </tbody>
           </table>
@@ -4904,9 +4913,9 @@
         <div class="card-header">
           <h3><i class="fa-solid fa-route" style="color:var(--red);margin-right:8px"></i>Root Cause Path Traversal</h3>
         </div>
-        <div class="card-body" style="max-height:160px; overflow-y:auto; background:var(--bg-lighter);">
+        <div class="card-body" style="max-height:160px; overflow-y:auto; background:var(--bg3);">
           <div style="display:flex; flex-direction:column; gap:5px; font-family:monospace; font-size:0.85rem;" id="kg-rca-path">
-            <div style="color:var(--text-gray);"><i class="fa-solid fa-spinner fa-spin" style="margin-right:8px;"></i>Memuat jalur RCA aktif...</div>
+            <div style="color:var(--txt2);"><i class="fa-solid fa-spinner fa-spin" style="margin-right:8px;"></i>Memuat jalur RCA aktif...</div>
           </div>
         </div>
       </div>
@@ -4914,14 +4923,14 @@
       <!-- Evidence Explorer & Service Impact -->
       <div class="card" id="kg-impact-panel">
         <div class="card-header">
-          <h3><i class="fa-solid fa-shield-virus" style="color:var(--yellow);margin-right:8px"></i>Evidence Explorer &amp; Blast Radius</h3>
+          <h3><i class="fa-solid fa-shield-virus" style="color:var(--orange2);margin-right:8px"></i>Evidence Explorer &amp; Blast Radius</h3>
         </div>
         <div class="card-body" style="font-size:0.85rem;">
           <div style="margin-bottom:6px;"><b>Selected Target:</b> <code id="kg-sel-node">Klik node pada graf</code></div>
           <div style="margin-bottom:6px;"><b>Blast Radius:</b> <span id="kg-blast-radius" style="color:var(--orange); font-weight:bold;">—</span></div>
           <div style="margin-bottom:6px;"><b>Upstream Providers:</b> <span id="kg-upstream">—</span></div>
           <div style="margin-bottom:6px;"><b>Topology Diagnostics:</b> <span id="kg-missing">None</span></div>
-          <div style="margin-top:10px; display:flex; gap:10px;">
+          <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
             <button class="tag tag-blue" style="cursor:pointer;" onclick="if(window.Nav&&Nav.go)Nav.go('evidence')"><i class="fa-solid fa-magnifying-glass-chart"></i> Buka Evidence Explorer</button>
             <button class="tag tag-green" style="cursor:pointer;" onclick="Panels.kgraph.triggerDiscovery()"><i class="fa-solid fa-rotate"></i> Re-Verify Topology</button>
           </div>
@@ -5057,25 +5066,26 @@
 
           <!-- Tab Headers -->
           <div class="tabs-container"
-            style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; border-bottom:1px solid var(--bd2); padding-bottom:8px">
-            <button class="btn btn-ghost btn-sm rbac-tab-btn active" onclick="Panels.rbac.setTab('roles')"><i
-                class="fa-solid fa-tags"></i> Roles</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('permissions')"><i
-                class="fa-solid fa-key"></i> Permissions</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('policies')"><i
-                class="fa-solid fa-shield-halved"></i> Policies</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('templates')"><i
-                class="fa-solid fa-table-columns"></i> Dashboard Templates</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('overrides')"><i
-                class="fa-solid fa-sliders"></i> Dashboard Overrides</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('landing')"><i
-                class="fa-solid fa-door-open"></i> Landing Page</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('profile')"><i
-                class="fa-solid fa-user-gear"></i> Profile Settings</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('session')"><i
-                class="fa-solid fa-user-clock"></i> Session Policies</button>
-            <button class="btn btn-ghost btn-sm rbac-tab-btn" onclick="Panels.rbac.setTab('audit')"><i
-                class="fa-solid fa-clock-rotate-left"></i> Audit Log</button>
+            style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:16px; border-bottom:1px solid var(--bd2); padding-bottom:8px">
+            <button class="btn btn-ghost btn-sm rbac-tab-btn active" data-rbac-tab="roles"
+              onclick="Panels.rbac.setTab('roles')"><i class="fa-solid fa-tags"></i> Roles</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="permissions" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('permissions')"><i class="fa-solid fa-key"></i> Permissions</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="policies" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('policies')"><i class="fa-solid fa-shield-halved"></i> Policies</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="templates" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('templates')"><i class="fa-solid fa-table-columns"></i> Dashboard Templates</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="overrides" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('overrides')"><i class="fa-solid fa-sliders"></i> Dashboard Overrides</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="landing" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('landing')"><i class="fa-solid fa-door-open"></i> Landing Page</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="profile"
+              onclick="Panels.rbac.setTab('profile')"><i class="fa-solid fa-user-gear"></i> Profile Settings</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="session" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('session')"><i class="fa-solid fa-user-clock"></i> Session Policies</button>
+            <button class="btn btn-ghost btn-sm rbac-tab-btn" data-rbac-tab="audit" data-rbac-admin="1"
+              onclick="Panels.rbac.setTab('audit')"><i class="fa-solid fa-clock-rotate-left"></i> Audit Log</button>
+            <span id="rbac-access-badge" class="tag tag-blue" style="margin-left:auto;font-size:10px"></span>
           </div>
 
           <!-- Tab Contents -->
@@ -5086,50 +5096,31 @@
               <div class="card-header">
                 <h3><i class="fa-solid fa-tags" style="color:var(--blue);margin-right:8px"></i> Daftar Role & Deskripsi
                 </h3>
+                <button class="btn btn-ghost btn-sm" onclick="Panels.rbac.loadRoles()"><i
+                    class="fa-solid fa-rotate"></i> Refresh</button>
               </div>
               <div class="card-body">
-                <table class="tbl" style="width:100%">
-                  <thead>
-                    <tr>
-                      <th style="text-align:left; padding-left:12px">Role Name</th>
-                      <th style="text-align:left">Deskripsi</th>
-                      <th style="text-align:left">Default Landing</th>
-                      <th style="text-align:left">Session Timeout</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td style="padding-left:12px"><b style="color:var(--red2)">superadmin</b></td>
-                      <td>Akses penuh tanpa batasan untuk semua konfigurasi dan management data.</td>
-                      <td><span class="tag tag-red">/dashboard/executive</span></td>
-                      <td>15 menit (MFA enforced)</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b style="color:var(--blue2)">admin</b></td>
-                      <td>Manajemen user, monitoring insiden, approval, non-critical configs, dan audit.</td>
-                      <td><span class="tag tag-blue">/dashboard/admin</span></td>
-                      <td>30 menit</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b style="color:var(--cyan2)">noc_engineering</b></td>
-                      <td>Aktivitas teknis: monitoring live, health, RCA, fleet, dan live logs.</td>
-                      <td><span class="tag tag-cyan">/dashboard/monitoring</span></td>
-                      <td>60 menit</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b style="color:var(--orange2)">operator</b></td>
-                      <td>Monitoring live, membuat/mengupdate insiden, ticket, dan approval request.</td>
-                      <td><span class="tag tag-orange">/dashboard/operator</span></td>
-                      <td>120 menit</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b style="color:var(--gray)">viewer</b></td>
-                      <td>Hak akses baca-saja (read-only) untuk monitoring, report, dan analytics.</td>
-                      <td><span class="tag tag-gray">/dashboard/viewer</span></td>
-                      <td>240 menit</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <p style="font-size:11.5px;color:var(--txt2);margin-bottom:14px">
+                  Ringkasan role sistem secara langsung dari database (termasuk kebijakan Session Timeout, MFA, dan jumlah akun aktif per role).
+                </p>
+                <div style="overflow-x:auto">
+                  <table class="tbl" style="width:100%">
+                    <thead>
+                      <tr>
+                        <th style="text-align:left; padding-left:12px">Role Name</th>
+                        <th style="text-align:left">Deskripsi</th>
+                        <th style="text-align:left">Default Landing</th>
+                        <th style="text-align:left">Session &amp; MFA Policy</th>
+                        <th style="text-align:center; width:110px">Jumlah User</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rbac-roles-tbody">
+                      <tr>
+                        <td colspan="5" style="color:var(--txt2);font-size:11px;padding:12px;text-align:center">🔄 Memuat daftar role...</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -5187,6 +5178,11 @@
                       <td>Membaca aktivitas audit log keamanan sistem.</td>
                     </tr>
                     <tr>
+                      <td style="padding-left:12px"><b>approval</b></td>
+                      <td><span class="tag tag-purple">GOVERNANCE</span></td>
+                      <td>Menyetujui atau menolak aksi mitigasi di antrean HITL.</td>
+                    </tr>
+                    <tr>
                       <td style="padding-left:12px"><b>view_evidence</b></td>
                       <td><span class="tag tag-blue">GOVERNANCE</span></td>
                       <td>Melihat timeline dan detail evidence di Evidence Explorer.</td>
@@ -5238,13 +5234,22 @@
                 <div style="overflow-x:auto">
                   <table class="tbl" style="width:100%">
                     <thead>
-                      <tr>
+                      <tr id="rbac-policies-thead-row">
                         <th style="width:150px; text-align:left; padding-left:12px">Role Name</th>
                         <th style="text-align:center">Full Access (all)</th>
-                        <th style="text-align:center">Access Config</th>
-                        <th style="text-align:center">Remote Action</th>
-                        <th style="text-align:center">Access Governance</th>
-                        <th style="text-align:center">Docker Control</th>
+                        <th style="text-align:center">Config</th>
+                        <th style="text-align:center">Remote</th>
+                        <th style="text-align:center">Containers</th>
+                        <th style="text-align:center">Governance</th>
+                        <th style="text-align:center">HITL Approval</th>
+                        <th style="text-align:center">Override</th>
+                        <th style="text-align:center">User Mgmt</th>
+                        <th style="text-align:center">Audit</th>
+                        <th style="text-align:center">Evidence</th>
+                        <th style="text-align:center">Decisions</th>
+                        <th style="text-align:center">K-Graph</th>
+                        <th style="text-align:center">Chaos</th>
+                        <th style="text-align:center">DLQ</th>
                       </tr>
                     </thead>
                     <tbody id="rbac-policies-tbody">
@@ -5263,10 +5268,16 @@
                 <button class="btn btn-primary btn-sm" onclick="Panels.rbac.newUserModal()">➕ Tambah Pengguna</button>
               </div>
               <div class="card-body">
-                <p style="font-size:11.5px;color:var(--txt2);margin-bottom:15px">
+                <p style="font-size:11.5px;color:var(--txt2);margin-bottom:10px">
                   Kelola kredensial pengguna (nama, password) dan atur tampilan panel dashboard yang dapat diakses oleh
                   setiap pengguna/role.
                 </p>
+                <div class="rbac-toolbar">
+                  <input type="text" id="rbac-users-search" class="inp"
+                    placeholder="🔍 Cari username, display name, atau role..."
+                    oninput="Panels.rbac.filterUsers()" style="max-width:300px">
+                  <span id="rbac-users-count" style="font-size:11px;color:var(--txt2)"></span>
+                </div>
                 <div style="overflow-x:auto">
                   <table class="tbl" style="width:100%">
                     <thead>
@@ -5359,47 +5370,33 @@
               <div class="card-header">
                 <h3><i class="fa-solid fa-door-open" style="color:var(--blue);margin-right:8px"></i> Konfigurasi Landing
                   Page Per Role</h3>
+                <button class="btn btn-ghost btn-sm" onclick="Panels.rbac.loadRoles()"><i
+                    class="fa-solid fa-rotate"></i> Refresh</button>
               </div>
               <div class="card-body">
                 <p style="font-size:11.5px;color:var(--txt2);margin-bottom:15px">
-                  Tentukan path url redirect landing page default segera setelah login untuk masing-masing role.
+                  Pada SPA Dashboard ini, landing page aktif tiap akun dikonfigurasi melalui properti
+                  <code>landing_panel</code> pada tab <b>Policies &rarr; Manajemen Pengguna</b>. Tabel berikut merangkum
+                  default role fallback dan endpoint path API terproteksi (<code>GET /dashboard/*</code> memerlukan
+                  Bearer token).
                 </p>
-                <table class="tbl" style="width:100%">
-                  <thead>
-                    <tr>
-                      <th style="text-align:left; padding-left:12px">Role Name</th>
-                      <th style="text-align:left">Landing Page URL Path</th>
-                      <th style="text-align:left">Keterangan</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td style="padding-left:12px"><b>SuperAdmin</b></td>
-                      <td><span class="tag tag-red">/dashboard/executive</span></td>
-                      <td>Akses komprehensif metrik performa global dan sistem.</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b>Admin</b></td>
-                      <td><span class="tag tag-blue">/dashboard/admin</span></td>
-                      <td>Fokus pengelolaan user, summary incident, dan persetujuan tindakan.</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b>NOC Engineering</b></td>
-                      <td><span class="tag tag-cyan">/dashboard/monitoring</span></td>
-                      <td>Mengarah langsung ke Monitoring Live dan visualisasi data host server.</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b>Operator</b></td>
-                      <td><span class="tag tag-orange">/dashboard/operator</span></td>
-                      <td>Halaman dashboard interaktif incident response dan log aktivitas.</td>
-                    </tr>
-                    <tr>
-                      <td style="padding-left:12px"><b>Viewer</b></td>
-                      <td><span class="tag tag-gray">/dashboard/viewer</span></td>
-                      <td>Dashboard read-only statistik umum availability & MTTR.</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <div style="overflow-x:auto">
+                  <table class="tbl" style="width:100%">
+                    <thead>
+                      <tr>
+                        <th style="text-align:left; padding-left:12px">Role Name</th>
+                        <th style="text-align:left">Default SPA Panel</th>
+                        <th style="text-align:left">Endpoint Path (Bearer API)</th>
+                        <th style="text-align:left">Keterangan</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rbac-landing-tbody">
+                      <tr>
+                        <td colspan="4" style="color:var(--txt2);font-size:11px;padding:12px;text-align:center">🔄 Memuat konfigurasi landing...</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>
@@ -5408,15 +5405,17 @@
           <div id="rbac-tab-profile" class="rbac-tab-content" style="display:none">
             <div class="card">
               <div class="card-header">
-                <h3><i class="fa-solid fa-user-gear" style="color:var(--blue);margin-right:8px"></i> My Profile &
+                <h3><i class="fa-solid fa-user-gear" style="color:var(--blue);margin-right:8px"></i> My Profile &amp;
                   Account Settings</h3>
                 <button class="btn btn-primary btn-sm" onclick="Panels.rbac.saveMyProfile()">💾 Simpan Profil</button>
               </div>
               <div class="card-body">
                 <p style="font-size:11.5px;color:var(--txt2);margin-bottom:15px">
-                  Kelola informasi nama tampilan, ganti username, ganti password akun Anda, dan generate API Token.
+                  Kelola nama tampilan, avatar, username, password akun, API Token, dan keamanan Multi-Factor
+                  Authentication (2FA). Perubahan kredensial sensitif (username, password, atau API token baru) wajib
+                  menyertakan Password Lama.
                 </p>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px">
+                <div class="rbac-profile-grid">
                   <div style="display:flex; flex-direction:column; gap:12px">
                     <div>
                       <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">Nama Tampilan
@@ -5439,33 +5438,100 @@
                       <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">API Token (Untuk
                         Integrasi/Agent)</label>
                       <div style="display:flex; gap:8px">
-                        <input type="text" id="prof-apitoken" class="inp" style="width:100%" disabled>
-                        <button class="btn btn-ghost btn-sm" onclick="Panels.rbac.generateApiToken()"><i
+                        <input type="text" id="prof-apitoken" class="inp" style="width:100%"
+                          placeholder="Klik Generate untuk token baru..." disabled>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="Panels.rbac.generateApiToken()"><i
                             class="fa-solid fa-key"></i> Generate</button>
                       </div>
+                      <small style="color:var(--txt3); font-size:10px; display:block; margin-top:2px">Token baru baru
+                        aktif setelah Anda memasukkan Password Lama dan klik Simpan Profil.</small>
                     </div>
                   </div>
 
-                  <div
-                    style="display:flex; flex-direction:column; gap:12px; border-left:1px solid var(--bd); padding-left:16px">
-                    <h4 style="color:var(--red2); font-size:12px; font-weight:700">Ubah Password Akun</h4>
+                  <div class="rbac-profile-col-right">
+                    <h4 style="color:var(--red2); font-size:12px; font-weight:700">Ubah Password &amp; Keamanan Akun</h4>
                     <div>
-                      <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">Password Lama
-                        <span style="color:var(--red)">*</span></label>
+                      <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">Password
+                        Saat Ini / Lama</label>
                       <input type="password" id="prof-oldpassword" class="inp" style="width:100%"
-                        placeholder="Masukkan password saat ini...">
+                        placeholder="Wajib diisi saat mengubah password/username/token...">
                     </div>
                     <div>
                       <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">Password
                         Baru</label>
                       <input type="password" id="prof-newpassword" class="inp" style="width:100%"
-                        placeholder="Masukkan password baru...">
+                        placeholder="Kosongkan jika tidak mengubah password...">
                       <small style="color:var(--txt3); font-size:10px; display:block; margin-top:2px">Minimal 8
                         karakter, huruf besar, huruf kecil, angka, dan simbol.</small>
                     </div>
-                    <div style="margin-top:10px; display:flex; gap:8px">
-                      <button class="btn btn-danger btn-xs" onclick="Panels.rbac.logoutAllDevices()"><i
+                    <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:8px">
+                      <button type="button" class="btn btn-danger btn-xs" onclick="Panels.rbac.logoutAllDevices()"><i
                           class="fa-solid fa-right-from-bracket"></i> Logout All Devices</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Two-Factor Authentication (TOTP 2FA) -->
+                <div style="margin-top:20px; border-top:1px solid var(--bd); padding-top:16px" id="rbac-mfa-section">
+                  <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px">
+                    <div>
+                      <h4 style="font-size:12.5px; font-weight:700; color:var(--blue2); margin-bottom:2px">
+                        <i class="fa-solid fa-shield-halved"></i> Two-Factor Authentication (TOTP 2FA)
+                      </h4>
+                      <span style="font-size:11px; color:var(--txt2)">Lindungi login akun dengan kode OTP 6-digit standar RFC 6238.</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px">
+                      <span id="prof-mfa-badge" class="tag tag-gray">Memeriksa MFA...</span>
+                      <button type="button" id="prof-mfa-setup-btn" class="btn btn-primary btn-xs"
+                        onclick="Panels.rbac.setupMfa()" style="display:none"><i class="fa-solid fa-qrcode"></i> Setup 2FA</button>
+                      <button type="button" id="prof-mfa-disable-toggle-btn" class="btn btn-danger btn-xs"
+                        onclick="Panels.rbac.toggleDisableMfaPanel(true)" style="display:none"><i class="fa-solid fa-lock-open"></i> Nonaktifkan 2FA</button>
+                    </div>
+                  </div>
+
+                  <div id="prof-mfa-setup-panel"
+                    style="display:none; background:var(--glass); border:1px solid var(--bd2); border-radius:6px; padding:12px; margin-top:8px">
+                    <div style="font-size:11.5px; color:var(--txt2); margin-bottom:8px">
+                      Tambahkan akun menggunakan <b>Secret Key</b> atau URI <code>otpauth://</code> di Authenticator app,
+                      lalu konfirmasi dengan kode OTP 6-digit dan Password Anda saat ini.
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin-bottom:10px">
+                      <div>
+                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Secret Key (Base32)</label>
+                        <input type="text" id="prof-mfa-secret" class="inp" readonly style="width:100%; font-family:monospace">
+                      </div>
+                      <div>
+                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">OTPAuth URI</label>
+                        <input type="text" id="prof-mfa-uri" class="inp" readonly style="width:100%; font-family:monospace; font-size:10.5px">
+                      </div>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
+                      <div style="min-width:150px">
+                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Kode OTP 6-Digit</label>
+                        <input type="text" id="prof-mfa-enable-code" class="inp" maxlength="6" inputmode="numeric" placeholder="123456" style="width:100%">
+                      </div>
+                      <div style="min-width:200px; flex:1">
+                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Password Saat Ini</label>
+                        <input type="password" id="prof-mfa-enable-password" class="inp" placeholder="Konfirmasi password..." style="width:100%">
+                      </div>
+                      <button type="button" class="btn btn-primary btn-sm" onclick="Panels.rbac.enableMfa()">✅ Verifikasi &amp; Aktifkan</button>
+                      <button type="button" class="btn btn-ghost btn-sm" onclick="Panels.rbac.cancelSetupMfa()">Batal</button>
+                    </div>
+                  </div>
+
+                  <div id="prof-mfa-disable-panel"
+                    style="display:none; background:rgba(239,68,68,.06); border:1px solid rgba(239,68,68,.25); border-radius:6px; padding:12px; margin-top:8px">
+                    <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
+                      <div style="min-width:200px; flex:1">
+                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Password Saat Ini</label>
+                        <input type="password" id="prof-mfa-disable-password" class="inp" placeholder="Konfirmasi password..." style="width:100%">
+                      </div>
+                      <div style="min-width:150px">
+                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Kode OTP 6-Digit</label>
+                        <input type="text" id="prof-mfa-disable-code" class="inp" maxlength="6" inputmode="numeric" placeholder="123456" style="width:100%">
+                      </div>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="Panels.rbac.disableMfa()">🔓 Konfirmasi Nonaktifkan</button>
+                      <button type="button" class="btn btn-ghost btn-sm" onclick="Panels.rbac.toggleDisableMfaPanel(false)">Batal</button>
                     </div>
                   </div>
                 </div>
@@ -5513,10 +5579,16 @@
                     class="fa-solid fa-rotate"></i> Refresh</button>
               </div>
               <div class="card-body">
-                <p style="font-size:11.5px;color:var(--txt2);margin-bottom:15px">
+                <p style="font-size:11.5px;color:var(--txt2);margin-bottom:10px">
                   Log historis immutable untuk semua aktivitas administratif: pergantian password, login, logout,
                   perubahan konfigurasi, layout, atau role policy.
                 </p>
+                <div class="rbac-toolbar">
+                  <input type="text" id="rbac-audit-search" class="inp"
+                    placeholder="🔍 Cari user, aksi, target, detail, atau IP..."
+                    oninput="Panels.rbac.filterAuditLogs()" style="max-width:340px">
+                  <span id="rbac-audit-count" style="font-size:11px;color:var(--txt2)"></span>
+                </div>
                 <div style="overflow-y:auto; max-height:400px; border:1px solid var(--bd2); border-radius:6px">
                   <table class="tbl" style="width:100%">
                     <thead>
@@ -5538,8 +5610,6 @@
             </div>
           </div>
         </div>
-
-        <!-- ============================================================ PANEL: EXECUTION TIMELINE ============================================================ -->
 
         <!-- [5_security_governance] schema_validation_logs.html -->
 <!-- p-schema_validation_logs.html - Extracted HTML Partial Component -->
@@ -5627,62 +5697,73 @@
         <!-- [5_security_governance] security_policies.html -->
 <!-- p-security_policies.html - Extracted HTML Partial Component -->
         <div id="p-security_policies" class="panel">
-          <div class="section-title"><i class="fa-solid fa-shield-halved" style="color:var(--orange)"></i> Security
-            Policies</div>
+          <div class="section-title" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+            <span><i class="fa-solid fa-shield-halved" style="color:var(--orange)"></i> Security Policies</span>
+            <span id="sec-access-badge" class="tag tag-gray" style="font-size:10px;"></span>
+          </div>
           <div class="card mb-12">
             <div class="card-header">
-              <h3><i class="fa-solid fa-robot" style="color:var(--orange);margin-right:6px"></i>AI Execution Constraints (Enterprise Governance)</h3>
+              <h3><i class="fa-solid fa-robot" style="color:var(--orange);margin-right:6px"></i>AI Execution Constraints (Global Guardrails)</h3>
             </div>
             <div class="card-body">
-              <div class="grid-4" style="gap:16px;">
+              <div id="sec-constraints-status" style="display:none;margin-bottom:12px;padding:8px 12px;border-radius:6px;font-size:11.5px;"></div>
+              <div class="insight-box" style="margin-bottom:14px;font-size:11px;line-height:1.5;">
+                <b>Prioritas Evaluasi:</b> Batas global di bawah berlaku untuk <i>semua</i> eksekusi AI (bersama rule per-severity/aksi di bawah) tanpa menonaktifkan guardrail inti OS/Firewall/script-pipe.
+                Nilai <code>required_freshness_sec</code> mengontrol validasi usia telemetri dan clock drift, sedangkan <code>verification_timeout_sec</code> mengontrol batas waktu <b>ActionVerifier (Rule #6)</b>.
+              </div>
+              <div class="grid-3" style="gap:16px;">
                 <div>
-                  <div class="inp-label">Minimum Confidence (0-100)</div>
-                  <input type="number" class="inp" value="85" min="0" max="100" id="sec-ai-conf" />
-                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Batas minimal skor AI.</div>
+                  <div class="inp-label">Minimum Confidence (0-100%)</div>
+                  <input type="number" class="inp sec-constraint-inp" value="" placeholder="Memuat..." min="0" max="100" id="sec-ai-conf" />
+                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Batas minimal skor AI global agar aksi tidak ditolak oleh SecurityAgent &amp; Gateway.</div>
                 </div>
                 <div>
                   <div class="inp-label">Maximum Retry</div>
-                  <input type="number" class="inp" value="3" min="1" max="20" id="sec-ai-retry" />
-                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Maksimal recovery worker retry.</div>
+                  <input type="number" class="inp sec-constraint-inp" value="" placeholder="Memuat..." min="1" max="20" id="sec-ai-retry" />
+                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Maksimal recovery worker retry sebelum dipindah ke DLQ.</div>
                 </div>
                 <div>
                   <div class="inp-label">Max Auto Severity</div>
-                  <select class="inp" id="sec-ai-sev">
+                  <select class="inp sec-constraint-inp" id="sec-ai-sev">
                     <option value="INFO">INFO</option>
                     <option value="LOW">LOW</option>
-                    <option value="WARNING" selected>WARNING</option>
+                    <option value="WARNING">WARNING</option>
                     <option value="MEDIUM">MEDIUM</option>
                     <option value="HIGH">HIGH</option>
                     <option value="CRITICAL">CRITICAL</option>
                   </select>
-                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Severity maksimal eksekusi otonom.</div>
+                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Severity maksimal eksekusi otonom; di atas level ini otomatis dialihkan ke HITL.</div>
                 </div>
                 <div>
                   <div class="inp-label">Required Freshness (sec)</div>
-                  <input type="number" class="inp" value="30" min="1" max="86400" id="sec-ai-fresh" />
-                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Usia maksimum telemetri valid.</div>
+                  <input type="number" class="inp sec-constraint-inp" value="" placeholder="Memuat..." min="1" max="86400" id="sec-ai-fresh" />
+                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Usia maksimum telemetri &amp; toleransi clock drift (1–86400 detik) sebelum dipaksa ke HITL.</div>
                 </div>
                 <div>
                   <div class="inp-label">Verification Timeout (sec)</div>
-                  <input type="number" class="inp" value="120" min="5" max="86400" id="sec-ai-timeout" />
+                  <input type="number" class="inp sec-constraint-inp" value="" placeholder="Memuat..." min="5" max="86400" id="sec-ai-timeout" />
+                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Batas waktu polling &amp; event listener verifikasi pasca-eksekusi (Rule #6) oleh ActionVerifier.</div>
                 </div>
                 <div>
                   <div class="inp-label">Minimum Evidence Count</div>
-                  <input type="number" class="inp" value="2" min="1" max="100" id="sec-ai-evcount" />
+                  <input type="number" class="inp sec-constraint-inp" value="" placeholder="Memuat..." min="1" max="100" id="sec-ai-evcount" />
+                  <div class="insight-box" style="margin-top:4px; font-size:10px;">Jumlah minimum sumber evidence terkoroborasi sebelum eksekusi AI diizinkan.</div>
                 </div>
               </div>
-              <button id="btn-apply-ai-constraints" class="btn btn-primary" style="margin-top:16px;" onclick="Panels.security_policies.applyAiConstraints()"><i class="fa-solid fa-floppy-disk"></i> Apply AI Constraints</button>
+              <button id="btn-apply-ai-constraints" data-sec-admin="1" class="btn btn-primary" style="margin-top:16px;" onclick="Panels.security_policies.applyAiConstraints()"><i class="fa-solid fa-floppy-disk"></i> Apply AI Constraints</button>
             </div>
           </div>
-          
+
           <div class="card mb-12">
             <div class="card-header">
-              <h3><i class="fa-solid fa-shield-halved" style="color:var(--orange);margin-right:6px"></i>Active Policy
-                Rules</h3>
+              <h3><i class="fa-solid fa-shield-halved" style="color:var(--orange);margin-right:6px"></i>Active Policy Rules</h3>
               <div style="display:flex;gap:8px;align-items:center;">
-                <button class="btn btn-ghost btn-sm" onclick="Panels.security_policies.openAddModal()"><i class="fa-solid fa-plus"></i> Add Rule</button>
+                <button id="btn-add-security-rule" data-sec-admin="1" class="btn btn-ghost btn-sm" onclick="Panels.security_policies.openAddModal()"><i class="fa-solid fa-plus"></i> Add Rule</button>
                 <button class="btn btn-primary btn-sm" onclick="Panels.security_policies.load()"><i class="fa-solid fa-rotate"></i> Refresh</button>
               </div>
+            </div>
+            <div style="padding:10px 14px 0;font-size:11px;color:var(--txt2)">
+              Rule standar <code>LOW_SEVERITY</code>, <code>MEDIUM_SEVERITY</code>, <code>HIGH_SEVERITY</code>, <code>CRITICAL_SEVERITY</code> dipetakan ke severity insiden, sedangkan rule kustom (misal <code>RESTART_SPOOLER</code> atau <code>DEFAULT</code>) dicocokkan terhadap aksi kandidat dan dievaluasi bersamaan dengan batas global di atas.
             </div>
             <div class="tbl-wrap">
               <table>
@@ -5705,8 +5786,6 @@
             </div>
           </div>
         </div>
-
-        <!-- ============================================================ PANEL: RECOVERY MODE CONFIG ============================================================ -->
 
         <!-- DOMAIN 6: TELEMETRY STREAM & REALTIME BROKER -->
         <!-- [6_telemetry_stream] live_chat.html -->
@@ -5819,23 +5898,34 @@
           <div class="grid-4 mb-16">
             <div class="card stat-card">
               <div class="sc-title">Total NATS Subjects</div>
-              <div class="sc-val" id="nats-subj-total">12</div>
-              <div class="sc-sub">Registered messaging topics</div>
+              <div class="sc-val" id="nats-subj-total">—</div>
+              <div class="sc-sub" id="nats-subj-total-sub">Registered messaging topics</div>
             </div>
             <div class="card stat-card">
               <div class="sc-title">NATS Server Status</div>
-              <div class="sc-val" style="color:var(--green)" id="nats-subj-status">CONNECTED</div>
+              <div class="sc-val" style="color:var(--green)" id="nats-subj-status">—</div>
               <div class="sc-sub" id="nats-subj-server">nats://nats:4222</div>
             </div>
             <div class="card stat-card">
               <div class="sc-title">Broker RTT Latency</div>
-              <div class="sc-val" style="color:var(--cyan)" id="nats-subj-rtt">< 1.0 ms</div>
-              <div class="sc-sub">Sub-millisecond pub/sub ping</div>
+              <div class="sc-val" style="color:var(--cyan)" id="nats-subj-rtt">—</div>
+              <div class="sc-sub" id="nats-subj-rtt-sub">Sub-millisecond pub/sub ping</div>
             </div>
             <div class="card stat-card">
               <div class="sc-title">Active System Roles</div>
-              <div class="sc-val" style="color:var(--purple)" id="nats-subj-roles">10 Roles</div>
-              <div class="sc-sub">AI & Infrastructure Agents</div>
+              <div class="sc-val" style="color:var(--purple)" id="nats-subj-roles">—</div>
+              <div class="sc-sub" id="nats-subj-roles-sub">AI &amp; Infrastructure Agents</div>
+            </div>
+          </div>
+
+          <!-- JetStream Streams & Throughput Section -->
+          <div class="card mb-12">
+            <div class="card-header" style="flex-wrap:wrap;gap:10px">
+              <h3 style="margin:0;margin-right:auto"><i class="fa-solid fa-database" style="color:var(--orange2);margin-right:6px"></i>NATS JetStream Streams &amp; Throughput</h3>
+              <span class="badge bd-or" id="nats-js-summary-badge" style="font-size:10.5px">Memuat JetStream...</span>
+            </div>
+            <div id="nats-jetstream-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:12px;">
+              <div style="grid-column:1/-1;text-align:center;padding:14px;color:var(--txt3);font-size:11.5px;">Memuat stream JetStream aktif...</div>
             </div>
           </div>
 
@@ -5843,9 +5933,9 @@
             <div class="card-header" style="flex-wrap:wrap;gap:10px">
               <h3 style="margin:0;margin-right:auto"><i class="fa-solid fa-network-wired" style="color:var(--cyan);margin-right:6px"></i>Active NATS Subjects</h3>
               
-              <div class="tbl-search" style="width:200px">
+              <div class="tbl-search" style="width:220px">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                <input id="nats-subj-search" placeholder="Cari subject..." oninput="Panels.nats_subjects.render()">
+                <input id="nats-subj-search" placeholder="Cari subject, role, queue group..." oninput="Panels.nats_subjects.render()">
               </div>
 
               <select class="inp" style="width:130px;padding:4px 7px" id="nats-subj-filter" onchange="Panels.nats_subjects.render()">
@@ -5863,13 +5953,15 @@
                     <th>Subject</th>
                     <th>Role / Component</th>
                     <th>Messaging Mode</th>
+                    <th>Queue Group / Consumers</th>
+                    <th>Throughput (Msgs)</th>
                     <th>Ping Latency</th>
                     <th>NATS Status</th>
                   </tr>
                 </thead>
                 <tbody id="nats-subjects-tbody">
                   <tr>
-                    <td colspan="5" style="text-align:center;padding:20px;color:var(--txt2)"><div style="display:flex;align-items:center;justify-content:center;gap:8px"><div style="width:14px;height:14px;border:2px solid var(--cyan);border-top-color:transparent;border-radius:50%;animation:spin .6s linear infinite"></div> Memuat NATS Subjects...</div></td>
+                    <td colspan="7" style="text-align:center;padding:20px;color:var(--txt2)"><div style="display:flex;align-items:center;justify-content:center;gap:8px"><div style="width:14px;height:14px;border:2px solid var(--cyan);border-top-color:transparent;border-radius:50%;animation:spin .6s linear infinite"></div> Memuat NATS Subjects...</div></td>
                   </tr>
                 </tbody>
               </table>
@@ -5927,7 +6019,7 @@
         <!-- [6_telemetry_stream] smart_stream.html -->
 <!-- p-smart_stream.html - Extracted HTML Partial Component -->
         <div id="p-smart_stream" class="panel">
-          <div class="section-title"><i class="fa-solid fa-bolt-lightning" style="color:var(--yellow)"></i> Smart Incident Stream
+          <div class="section-title"><i class="fa-solid fa-bolt-lightning" style="color:var(--orange2)"></i> Smart Incident Stream
             <span class="sub" style="font-size:11px;color:var(--txt3);margin-left:8px">— Enriched Real-Time Telemetry &amp; AI Human Readable Cards</span>
           </div>
 
@@ -5936,12 +6028,12 @@
             <div class="card" style="padding:12px; border-left:4px solid var(--blue);">
               <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">Stream Telemetry Active</div>
               <div style="font-size:20px;font-weight:700;color:var(--blue2);margin-top:4px" id="ss-kpi-total">0</div>
-              <div style="font-size:10px;color:var(--txt2);margin-top:2px">Real-time WebSocket &amp; NATS Bus</div>
+              <div style="font-size:10px;color:var(--txt2);margin-top:2px" id="ss-kpi-total-sub">Real-time WebSocket &amp; NATS Bus</div>
             </div>
             <div class="card" style="padding:12px; border-left:4px solid var(--green);">
-              <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">AI Auto-Resolved</div>
+              <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">AI Auto-Resolved (Rule #6)</div>
               <div style="font-size:20px;font-weight:700;color:var(--green2);margin-top:4px" id="ss-kpi-resolved">0</div>
-              <div style="font-size:10px;color:var(--txt2);margin-top:2px">Remediasi AI tanpa bantuan fisik</div>
+              <div style="font-size:10px;color:var(--txt2);margin-top:2px">Dual-Evidence Verified tanpa bantuan fisik</div>
             </div>
             <div class="card" style="padding:12px; border-left:4px solid var(--orange);">
               <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">Waiting HITL Approval</div>
@@ -5950,7 +6042,7 @@
             </div>
             <div class="card" style="padding:12px; border-left:4px solid var(--purple);">
               <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">Avg AI Confidence</div>
-              <div style="font-size:20px;font-weight:700;color:var(--purple2);margin-top:4px" id="ss-kpi-confidence">96.5%</div>
+              <div style="font-size:20px;font-weight:700;color:var(--purple2);margin-top:4px" id="ss-kpi-confidence">—</div>
               <div style="font-size:10px;color:var(--txt2);margin-top:2px">Rerata tingkat kepastian penalaran</div>
             </div>
           </div>
@@ -5959,17 +6051,17 @@
           <div class="card mb-12" style="padding:12px">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div style="display:flex; gap:8px; align-items:center; flex:1; min-width:280px;">
-                <input type="text" id="ss-search-inp" class="inp" style="width:100%" placeholder="🔍 Cari nama PC terdaftar (Online/Offline), event, atau status..." oninput="Panels.smart_stream.render()" />
+                <input type="text" id="ss-search-inp" class="inp" style="width:100%" placeholder="🔍 Cari nama PC terdaftar (Online/Offline), IP, lokasi, layer, event, atau status..." oninput="Panels.smart_stream.render()" />
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                <select id="ss-filter-status" class="inp" style="width:140px;font-size:11px" onchange="Panels.smart_stream.render()">
+                <select id="ss-filter-status" class="inp" style="width:155px;font-size:11px" onchange="Panels.smart_stream.render()">
                   <option value="">Semua Status</option>
-                  <option value="AUTO_RESOLVED">Auto-Resolved</option>
-                  <option value="WAITING_APPROVAL">Waiting Approval</option>
+                  <option value="AUTO_RESOLVED">Auto-Resolved (Rule #6)</option>
+                  <option value="WAITING_APPROVAL">Waiting Approval (HITL)</option>
                   <option value="PLAYBOOK_RUNNING">Playbook Running</option>
                   <option value="FAILED">Failed / Critical</option>
                 </select>
-                <select id="ss-filter-device" class="inp" style="width:160px;font-size:11px" onchange="Panels.smart_stream.render()">
+                <select id="ss-filter-device" class="inp" style="width:170px;font-size:11px" onchange="Panels.smart_stream.render()">
                   <option value="">Semua Perangkat (All)</option>
                   <option value="ONLINE">PC Registered Online</option>
                   <option value="OFFLINE">PC Registered Offline</option>

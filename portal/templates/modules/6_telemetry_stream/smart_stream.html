@@ -1,6 +1,6 @@
 <!-- p-smart_stream.html - Extracted HTML Partial Component -->
         <div id="p-smart_stream" class="panel">
-          <div class="section-title"><i class="fa-solid fa-bolt-lightning" style="color:var(--yellow)"></i> Smart Incident Stream
+          <div class="section-title"><i class="fa-solid fa-bolt-lightning" style="color:var(--orange2)"></i> Smart Incident Stream
             <span class="sub" style="font-size:11px;color:var(--txt3);margin-left:8px">— Enriched Real-Time Telemetry &amp; AI Human Readable Cards</span>
           </div>
 
@@ -9,12 +9,12 @@
             <div class="card" style="padding:12px; border-left:4px solid var(--blue);">
               <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">Stream Telemetry Active</div>
               <div style="font-size:20px;font-weight:700;color:var(--blue2);margin-top:4px" id="ss-kpi-total">0</div>
-              <div style="font-size:10px;color:var(--txt2);margin-top:2px">Real-time WebSocket &amp; NATS Bus</div>
+              <div style="font-size:10px;color:var(--txt2);margin-top:2px" id="ss-kpi-total-sub">Real-time WebSocket &amp; NATS Bus</div>
             </div>
             <div class="card" style="padding:12px; border-left:4px solid var(--green);">
-              <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">AI Auto-Resolved</div>
+              <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">AI Auto-Resolved (Rule #6)</div>
               <div style="font-size:20px;font-weight:700;color:var(--green2);margin-top:4px" id="ss-kpi-resolved">0</div>
-              <div style="font-size:10px;color:var(--txt2);margin-top:2px">Remediasi AI tanpa bantuan fisik</div>
+              <div style="font-size:10px;color:var(--txt2);margin-top:2px">Dual-Evidence Verified tanpa bantuan fisik</div>
             </div>
             <div class="card" style="padding:12px; border-left:4px solid var(--orange);">
               <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">Waiting HITL Approval</div>
@@ -23,7 +23,7 @@
             </div>
             <div class="card" style="padding:12px; border-left:4px solid var(--purple);">
               <div style="font-size:10.5px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px;">Avg AI Confidence</div>
-              <div style="font-size:20px;font-weight:700;color:var(--purple2);margin-top:4px" id="ss-kpi-confidence">96.5%</div>
+              <div style="font-size:20px;font-weight:700;color:var(--purple2);margin-top:4px" id="ss-kpi-confidence">—</div>
               <div style="font-size:10px;color:var(--txt2);margin-top:2px">Rerata tingkat kepastian penalaran</div>
             </div>
           </div>
@@ -32,17 +32,17 @@
           <div class="card mb-12" style="padding:12px">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
               <div style="display:flex; gap:8px; align-items:center; flex:1; min-width:280px;">
-                <input type="text" id="ss-search-inp" class="inp" style="width:100%" placeholder="🔍 Cari nama PC terdaftar (Online/Offline), event, atau status..." oninput="Panels.smart_stream.render()" />
+                <input type="text" id="ss-search-inp" class="inp" style="width:100%" placeholder="🔍 Cari nama PC terdaftar (Online/Offline), IP, lokasi, layer, event, atau status..." oninput="Panels.smart_stream.render()" />
               </div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                <select id="ss-filter-status" class="inp" style="width:140px;font-size:11px" onchange="Panels.smart_stream.render()">
+                <select id="ss-filter-status" class="inp" style="width:155px;font-size:11px" onchange="Panels.smart_stream.render()">
                   <option value="">Semua Status</option>
-                  <option value="AUTO_RESOLVED">Auto-Resolved</option>
-                  <option value="WAITING_APPROVAL">Waiting Approval</option>
+                  <option value="AUTO_RESOLVED">Auto-Resolved (Rule #6)</option>
+                  <option value="WAITING_APPROVAL">Waiting Approval (HITL)</option>
                   <option value="PLAYBOOK_RUNNING">Playbook Running</option>
                   <option value="FAILED">Failed / Critical</option>
                 </select>
-                <select id="ss-filter-device" class="inp" style="width:160px;font-size:11px" onchange="Panels.smart_stream.render()">
+                <select id="ss-filter-device" class="inp" style="width:170px;font-size:11px" onchange="Panels.smart_stream.render()">
                   <option value="">Semua Perangkat (All)</option>
                   <option value="ONLINE">PC Registered Online</option>
                   <option value="OFFLINE">PC Registered Offline</option>
