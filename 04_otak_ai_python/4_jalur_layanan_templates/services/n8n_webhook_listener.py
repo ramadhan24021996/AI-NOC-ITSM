@@ -64,9 +64,11 @@ class N8NWebhookListenerService:
             "Content-Type": "application/json",
             "X-Correlation-ID": correlation_id
         }
+        from shared.runtime_paths import get_repo_root
+        default_vault = os.path.join(get_repo_root(), "08_dokumentasi_dan_sop", "daftar_sop_resmi", "obsidian_vault")
         body = {
             "action": "RELOAD_CATALOG",
-            "vault_dir": vault_dir or "/home/it-itsm/AI/incident-analysis/DOCUMENTATION/obsidian_vault",
+            "vault_dir": vault_dir or default_vault,
             "correlation_id": correlation_id
         }
 

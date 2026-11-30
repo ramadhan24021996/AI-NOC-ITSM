@@ -29,11 +29,9 @@ _REPO_ROOT = get_repo_root()
 # Resolve EXCEL_PATH dynamically across environment locations
 EXCEL_CANDIDATES = [
     "/app/2026.xlsx",
-    os.path.join(_REPO_ROOT, "docs", "02_ARCHITECTURE", "2026.xlsx"),
-    os.path.join(_REPO_ROOT, "DOCUMENTATION", "DITERAPKAN", "2026.xlsx"),
     os.path.join(_REPO_ROOT, "08_dokumentasi_dan_sop", "panduan_dan_diagram", "2026.xlsx"),
 ]
-EXCEL_PATH = next((p for p in EXCEL_CANDIDATES if os.path.exists(p)), EXCEL_CANDIDATES[1])
+EXCEL_PATH = next((p for p in EXCEL_CANDIDATES if os.path.exists(p)), EXCEL_CANDIDATES[-1])
 
 CSV_DIR = (
     "/app/knowledge_imports"

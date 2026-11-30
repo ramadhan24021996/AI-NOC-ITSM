@@ -108,7 +108,7 @@ def ingest_to_ai():
                     sop_resolution,
                     embedding_str,
                     [tag, f"site:{site}", f"region:{sheet_name}"],
-                    "docs/02_ARCHITECTURE/2026.xlsx"
+                    "08_dokumentasi_dan_sop/panduan_dan_diagram/2026.xlsx"
                 ))
                 total_ingested += 1
 

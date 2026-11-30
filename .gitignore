@@ -93,7 +93,7 @@ manifests/
 *.sqlite3
 
 # --- Runtime & Test Reports ---
-tests/e2e/reports/
+07_pengujian_kualitas_tests/tes_alur_lengkap_e2e/reports/
 01_tampilan_web/8_aset_gambar_suara_offline/laporan_postmortem/
 
 # --- Build & Release Binaries (Linux & Windows) ---
@@ -166,5 +166,8 @@ FOLDER LAMA/
 SERVER/jarvis/audit/logs/*.jsonl
 04_otak_ai_python/3_fitur_ai_organisms/asisten_suara_jarvis/jarvis/audit/logs/*.jsonl
 04_otak_ai_python/auto_generated_sops/.episodic_memory/
+04_otak_ai_python/3_fitur_ai_organisms/pembelajaran_mandiri/learning/versioning/migrations/*.json
+04_otak_ai_python/3_fitur_ai_organisms/pembelajaran_mandiri/learning/scheduler/*.json
+04_otak_ai_python/3_fitur_ai_organisms/pembelajaran_mandiri/learning/audit/logs/
 04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/memory/staging/
 04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/memory/archiver/storage/

@@ -35,7 +35,11 @@ class PostMortemVaultExporter:
     """
 
     def __init__(self, vault_dir: Optional[str] = None):
-        self.vault_dir = vault_dir or os.getenv("OBSIDIAN_VAULT_DIR", "/home/it-itsm/AI/incident-analysis/DOCUMENTATION/obsidian_vault")
+        from shared.runtime_paths import get_repo_root
+        default_vault = os.path.join(
+            get_repo_root(), "08_dokumentasi_dan_sop", "daftar_sop_resmi", "obsidian_vault"
+        )
+        self.vault_dir = vault_dir or os.getenv("OBSIDIAN_VAULT_DIR", default_vault)
         self.incidents_dir = os.path.join(self.vault_dir, "incidents")
         os.makedirs(self.incidents_dir, exist_ok=True)
 

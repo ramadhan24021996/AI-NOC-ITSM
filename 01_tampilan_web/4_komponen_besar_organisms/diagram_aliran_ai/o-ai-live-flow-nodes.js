@@ -176,7 +176,7 @@ Object.assign(window.AiLiveFlow, {
       // Layer 4 & Layer 6 Extensions: Obsidian Vault & Modular n8n Workflows (v4.1 & v4.2)
       { id: 'L4_ObsidianVault', title: 'Obsidian Vault & Dynamic SOP Parser', layerName: 'AI Core', color: '#10b981', level: 4, desc: 'Engine pemindaian & parsing file Markdown Obsidian Vault (.md) dengan pembacaan YAML Frontmatter & bi-directional backlinks.' },
       { id: 'L4_ObsidianSyncDaemon', title: 'Obsidian Hot-Reload Sync Daemon', layerName: 'AI Core', color: '#10b981', level: 4, desc: 'Daemon pemantau perubahan file Vault secara real-time (Hot-Reload dengan nol downtime).' },
-      { id: 'L4_PostMortemExporter', title: 'Auto Post-Mortem Vault Exporter', layerName: 'AI Core', color: '#f59e0b', level: 4, desc: 'Pemformat & penerbit laporan Post-Mortem otomatis berformat Obsidian Markdown ke DOCUMENTATION/obsidian_vault/incidents/.' },
+      { id: 'L4_PostMortemExporter', title: 'Auto Post-Mortem Vault Exporter', layerName: 'AI Core', color: '#f59e0b', level: 4, desc: 'Pemformat & penerbit laporan Post-Mortem otomatis berformat Obsidian Markdown ke 08_dokumentasi_dan_sop/daftar_sop_resmi/obsidian_vault/incidents/.' },
       { id: 'L6_N8N_v4_1', title: 'n8n Workflow v4.1 (Obsidian Vault Sync)', layerName: 'Infrastructure', color: '#ff6d5a', level: 6, desc: 'Modular n8n Workflow v4.1 khusus pemicu hot-reload katalog SOP dan pemantau kesehatan SOP.' },
       { id: 'L6_N8N_v4_2', title: 'n8n Workflow v4.2 (Auto Post-Mortem Publisher)', layerName: 'Infrastructure', color: '#ff6d5a', level: 6, desc: 'Modular n8n Workflow v4.2 khusus publikasi laporan Post-Mortem Markdown ke Obsidian Vault & broadcast penutupan tiket.' },
 

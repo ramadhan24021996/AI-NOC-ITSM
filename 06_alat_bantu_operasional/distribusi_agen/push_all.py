@@ -18,19 +18,10 @@ import threading
 
 import subprocess
 
-def _load_agent_key() -> bytes:
-    """[K-01] Agent HMAC key from AGENT_HMAC_KEY env or repo .key file. No literal."""
-    import os, pathlib
-    k = os.environ.get("AGENT_HMAC_KEY", "").strip()
-    if not k:
-        f = pathlib.Path(__file__).resolve().parents[2] / ".key"
-        k = f.read_text().strip().strip("\"'") if f.exists() else ""
-    if not k:
-        raise SystemExit("AGENT_HMAC_KEY not set and .key not found; refusing to sign (fail-closed).")
-    return k.encode()
+from agent_key_helper import load_agent_key
 
 
-SECRET  = _load_agent_key()
+SECRET  = load_agent_key()
 HOST_IP = sys.argv[1] if len(sys.argv) > 1 else "10.20.0.163"
 HOST_PORT = 9090   # Port file server (osi-agent-dist container)
 

@@ -1,0 +1,11 @@
+#!/bin/sh
+: "${DB_PASSWORD:?Set DB_PASSWORD before running seed_sites.sh}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-5433}"
+DB_USER="${DB_USER:-postgres}"
+DB_NAME="${DB_NAME:-osi_system}"
+PGPASSWORD="${DB_PASSWORD}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -c "SELECT site_id, site_name, router_ip FROM fleet_sites LIMIT 10;"
+echo "---INSERT---"
+PGPASSWORD="${DB_PASSWORD}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -c "INSERT INTO fleet_sites (site_id, site_name, router_ip, router_port, dns_primary, dns_secondary, default_remote_tool) VALUES ('jateng3', 'Jateng 3', '192.168.1.1', 10001, '8.8.8.8', '1.1.1.1', 'rustdesk'), ('pkl', 'PKL', '192.168.4.1', 10001, '8.8.8.8', '1.1.1.1', 'rustdesk'), ('pml', 'PML', '192.168.10.1', 10001, '8.8.8.8', '1.1.1.1', 'rustdesk'), ('idm', 'IDM', '192.168.20.1', 10001, '8.8.8.8', '1.1.1.1', 'rustdesk'), ('lab_local', 'Lab_Local', '127.0.0.1', 10001, '8.8.8.8', '1.1.1.1', 'rustdesk'), ('kantor_cabang', 'Kantor Cabang', '10.20.0.1', 10001, '8.8.8.8', '1.1.1.1', 'rustdesk') ON CONFLICT (site_id) DO UPDATE SET router_ip = EXCLUDED.router_ip, site_name = EXCLUDED.site_name;"
+echo "---AFTER INSERT---"
+PGPASSWORD="${DB_PASSWORD}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_USER}" -d "${DB_NAME}" -c "SELECT site_id, site_name, router_ip FROM fleet_sites;"

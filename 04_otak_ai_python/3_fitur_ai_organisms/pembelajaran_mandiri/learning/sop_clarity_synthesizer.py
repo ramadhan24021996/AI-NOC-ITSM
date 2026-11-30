@@ -96,7 +96,7 @@ def run_clarity_synthesizer():
                     sop_pkg["resolution"],
                     embedding_str,
                     [tag, f"site:{site}", f"region:{sheet_name}", "sandbox_draft"],
-                    "DOCUMENTATION/DITERAPKAN/2026.xlsx"
+                    "08_dokumentasi_dan_sop/panduan_dan_diagram/2026.xlsx"
                 ))
 
                 total_synthesized += 1

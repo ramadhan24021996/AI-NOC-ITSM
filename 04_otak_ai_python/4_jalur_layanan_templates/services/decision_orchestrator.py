@@ -21,9 +21,8 @@ class DecisionOrchestrator:
         from shared.runtime_paths import get_repo_root
         repo_root = get_repo_root()
         possible_paths = [
-            os.path.join(repo_root, "DOCUMENTATION", "prompts", "decision_orchestrator.md"),
             os.path.join(repo_root, "08_dokumentasi_dan_sop", "panduan_dan_diagram", "prompts", "decision_orchestrator.md"),
-            "/app/DOCUMENTATION/prompts/decision_orchestrator.md",
+            "/app/08_dokumentasi_dan_sop/panduan_dan_diagram/prompts/decision_orchestrator.md",
         ]
         for path in possible_paths:
             abspath = os.path.abspath(path)

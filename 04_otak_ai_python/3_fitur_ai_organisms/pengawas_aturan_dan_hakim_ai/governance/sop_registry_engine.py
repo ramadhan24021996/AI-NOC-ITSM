@@ -126,7 +126,11 @@ class SOPRegistryEngine:
             }
         }
 
-        self.vault_dir = vault_dir or os.getenv("OBSIDIAN_VAULT_DIR", "/home/it-itsm/AI/incident-analysis/DOCUMENTATION/obsidian_vault")
+        from shared.runtime_paths import get_repo_root
+        default_vault = os.path.join(
+            get_repo_root(), "08_dokumentasi_dan_sop", "daftar_sop_resmi", "obsidian_vault"
+        )
+        self.vault_dir = vault_dir or os.getenv("OBSIDIAN_VAULT_DIR", default_vault)
         if os.path.exists(self.vault_dir):
             self.load_sops_from_obsidian_vault(self.vault_dir)
 

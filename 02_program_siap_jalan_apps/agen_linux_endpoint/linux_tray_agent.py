@@ -16,7 +16,7 @@ def open_chat_window(server_ip="10.20.0.154", title="", message=""):
         "/tmp/linux_chat_ui.py",
         "/opt/osi-agent/linux_chat_ui.py",
         os.path.expanduser("~/.config/osi-agent/linux_chat_ui.py"),
-        "/home/it-itsm/AI/incident-analysis/CLIENT_DISTRIBUSI_GO/linux_agent/linux_chat_ui.py",
+        "/home/it-itsm/AI/incident-analysis/02_program_siap_jalan_apps/agen_linux_endpoint/linux_chat_ui.py",
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux_chat_ui.py")
     ]
     for gui_path in gui_paths:

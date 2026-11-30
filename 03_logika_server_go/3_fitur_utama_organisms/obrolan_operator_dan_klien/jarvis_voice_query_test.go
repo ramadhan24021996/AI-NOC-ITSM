@@ -22,7 +22,7 @@ type CatalogAction struct {
 }
 
 func parseCatalog(t *testing.T) []CatalogAction {
-	content, err := os.ReadFile("../../../DOCUMENTATION/JARVIS_VOICE_COMMAND_CATALOG.md")
+	content, err := os.ReadFile("../../../08_dokumentasi_dan_sop/panduan_dan_diagram/JARVIS_VOICE_COMMAND_CATALOG.md")
 	if err != nil {
 		t.Fatalf("Failed to read catalog file: %v", err)
 	}

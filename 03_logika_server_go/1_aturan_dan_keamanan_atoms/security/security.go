@@ -44,8 +44,8 @@ func GetSecurityManager() (*SecurityManager, error) {
 
 	// Try to locate project root dynamically.
 	_, filename, _, _ := runtime.Caller(0)
-	// security.go is in SERVER/go_core/security/
-	// We want projectRoot to be the SERVER directory:
+	// security.go is in 03_logika_server_go/1_aturan_dan_keamanan_atoms/security/
+	// We want projectRoot to be the 03_logika_server_go directory:
 	projectRoot := filepath.Dir(filepath.Dir(filepath.Dir(filename)))
 	if projectRoot == "." || projectRoot == "" {
 		projectRoot = "."

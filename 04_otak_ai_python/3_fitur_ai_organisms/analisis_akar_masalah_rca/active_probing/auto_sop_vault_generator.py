@@ -8,7 +8,7 @@ Automatically generates 7 operational markdown documents upon incident closure:
 5. Rollback Guide
 6. Post-Mortem & Lessons Learned
 7. Preventive Maintenance Guide
-Files stored under /docs/SOP_VAULT/
+Files stored under 08_dokumentasi_dan_sop/daftar_sop_resmi/SOP_VAULT/
 """
 
 from dataclasses import dataclass, field
@@ -28,8 +28,11 @@ class GeneratedVaultDocuments:
 class AutoSOPVaultGenerator:
     """Generates structured documentation vaults for closed incidents."""
 
-    def __init__(self, vault_root_dir: str = "/home/it-itsm/AI/incident-analysis/docs/SOP_VAULT"):
-        self.vault_root_dir = vault_root_dir
+    def __init__(self, vault_root_dir: Optional[str] = None):
+        from shared.runtime_paths import get_repo_root
+        self.vault_root_dir = vault_root_dir or os.path.join(
+            get_repo_root(), "08_dokumentasi_dan_sop", "daftar_sop_resmi", "SOP_VAULT"
+        )
         os.makedirs(self.vault_root_dir, exist_ok=True)
 
     def generate_document_vault(

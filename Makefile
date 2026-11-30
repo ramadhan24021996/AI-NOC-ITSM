@@ -5,8 +5,8 @@ BINARY_DIR := build/bin
 all: build
 
 setup:
-	@chmod +x scripts/bootstrap.sh
-	@./scripts/bootstrap.sh
+	@chmod +x 06_alat_bantu_operasional/skrip_deploy_dan_pengecekan/bootstrap.sh
+	@./06_alat_bantu_operasional/skrip_deploy_dan_pengecekan/bootstrap.sh
 
 build: build-server
 
@@ -30,8 +30,8 @@ down:
 	docker compose -f $(COMPOSE_FILE) --env-file .env down
 
 test:
-	pytest tests/unit/ -v
-	pytest SERVER/tests_python_ai_core/test_phase40b_event_loop_wrapper.py -v
+	pytest 07_pengujian_kualitas_tests/tes_unit_fungsi/ -v
+	pytest 07_pengujian_kualitas_tests/tes_unit_fungsi/test_phase40b_event_loop_wrapper.py -v
 
 clean:
 	rm -rf $(BINARY_DIR)/*

@@ -105,7 +105,8 @@ class ObsidianSyncDaemon:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    vault_path = "/home/it-itsm/AI/incident-analysis/DOCUMENTATION/obsidian_vault"
+    from shared.runtime_paths import get_repo_root
+    vault_path = os.path.join(get_repo_root(), "08_dokumentasi_dan_sop", "daftar_sop_resmi", "obsidian_vault")
     engine = SOPRegistryEngine(vault_dir=vault_path)
 
     daemon = ObsidianSyncDaemon(vault_dir=vault_path, sop_engine=engine, poll_interval_sec=1.0)

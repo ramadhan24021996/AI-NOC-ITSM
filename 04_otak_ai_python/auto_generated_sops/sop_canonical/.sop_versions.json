@@ -107,12 +107,6 @@
     "updated_at": "2026-08-17T06:58:20.402654+00:00",
     "root_cause_hash": "116d5fa036d65fc1e988eb6ac9ffe24d826d5ca8a143085376893df54804dab8"
   },
-  "TEST_TEST-1": {
-    "version": "0.1",
-    "hash": "5189f342ff5391bf37cddfb48f9bfe0d2f8eac585a9b7ea6a20df4955315f187",
-    "updated_at": "2026-08-17T01:47:57.107806+00:00",
-    "root_cause_hash": "d2cb127429e140f992b03b9c1ce59561817f72e27517c094f38ee62ca7cd9c90"
-  },
   "PRINTER_SPOOLER_STALLED": {
     "version": "0.1",
     "hash": "0e26abb1abff0b02a2dc13a5224805b75462d643ce116bf198ebfde6cea461ca",

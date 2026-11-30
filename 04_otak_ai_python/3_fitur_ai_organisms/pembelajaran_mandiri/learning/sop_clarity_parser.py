@@ -12,7 +12,6 @@ Ingests into PostgreSQL `knowledge_vectors`, `governance_sops`, and exports to D
 """
 
 import zipfile
-import defusedxml.ElementTree as ET
 import json
 import logging
 import math
@@ -30,7 +29,7 @@ _REPO_ROOT = get_repo_root()
 EXCEL_PATH = (
     "/app/2026.xlsx"
     if os.path.exists("/app/2026.xlsx")
-    else os.path.join(_REPO_ROOT, "DOCUMENTATION", "DITERAPKAN", "2026.xlsx")
+    else os.path.join(_REPO_ROOT, "08_dokumentasi_dan_sop", "panduan_dan_diagram", "2026.xlsx")
 )
 OUTPUT_DPO_PATH = os.path.join(get_dpo_dir(), "dpo_dataset_2026_excel.jsonl")
 
@@ -60,6 +59,8 @@ def generate_dense_vector(text: str) -> list:
     return dims
 
 def parse_excel_sheets(file_path):
+    import defusedxml.ElementTree as ET
+
     with zipfile.ZipFile(file_path, 'r') as z:
         shared_strings = []
         if 'xl/sharedStrings.xml' in z.namelist():

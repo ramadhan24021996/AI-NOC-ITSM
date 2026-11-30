@@ -195,7 +195,8 @@ class ObsidianVaultParser:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    sample_vault = "/home/it-itsm/AI/incident-analysis/DOCUMENTATION/obsidian_vault"
+    from shared.runtime_paths import get_repo_root
+    sample_vault = os.path.join(get_repo_root(), "08_dokumentasi_dan_sop", "daftar_sop_resmi", "obsidian_vault")
     res = ObsidianVaultParser.scan_vault(sample_vault)
     print("SOPs Found:", [s["frontmatter"].get("sop_id") for s in res["sops"]])
     print("Incidents Found:", [i["frontmatter"].get("incident_id") for i in res["incidents"]])

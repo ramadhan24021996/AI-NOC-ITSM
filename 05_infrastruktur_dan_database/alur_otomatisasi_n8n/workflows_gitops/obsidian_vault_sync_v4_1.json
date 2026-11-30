@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "functionCode": "// Vault Snapshot & Reload Router\nconst correlationId = $headers['x-correlation-id'] || ('corr_sync_' + Date.now());\nconst vaultPath = $json.vault_dir || '/home/it-itsm/AI/incident-analysis/DOCUMENTATION/obsidian_vault';\nreturn [{ json: { correlation_id: correlationId, vault_dir: vaultPath, action: 'RELOAD_CATALOG', triggered_at: new Date().toISOString() } }];"
+        "functionCode": "// Vault Snapshot & Reload Router\nconst correlationId = $headers['x-correlation-id'] || ('corr_sync_' + Date.now());\nconst vaultPath = $json.vault_dir || '/home/it-itsm/AI/incident-analysis/08_dokumentasi_dan_sop/daftar_sop_resmi/obsidian_vault';\nreturn [{ json: { correlation_id: correlationId, vault_dir: vaultPath, action: 'RELOAD_CATALOG', triggered_at: new Date().toISOString() } }];"
       },
       "name": "Parse Vault Sync Payload",
       "type": "n8n-nodes-base.function",

@@ -16,8 +16,8 @@ logger = logging.getLogger("jarvis.knowledge.sop_vault_reader")
 
 _PROJECT_ROOT   = get_repo_root()
 _CANONICAL_DIR  = os.path.join(get_sops_dir(), "sop_canonical")
-_OBSIDIAN_DIR   = os.path.join(_PROJECT_ROOT, "DOCUMENTATION", "obsidian_vault", "sops")
-_DOCS_VAULT_DIR = os.path.join(_PROJECT_ROOT, "docs", "SOP_VAULT")
+_OBSIDIAN_DIR   = os.path.join(_PROJECT_ROOT, "08_dokumentasi_dan_sop", "daftar_sop_resmi", "obsidian_vault", "sops")
+_DOCS_VAULT_DIR = os.path.join(_PROJECT_ROOT, "08_dokumentasi_dan_sop", "daftar_sop_resmi", "SOP_VAULT")
 
 
 _INTENT_FRIENDLY_NAME: Dict[str, str] = {
