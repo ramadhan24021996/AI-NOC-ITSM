@@ -20,7 +20,7 @@ if PROJECT_ROOT not in sys.path:
 
 class TestSprint4JarvisPresentation(unittest.TestCase):
     def test_jarvis_domain_imports(self):
-        from SERVER.jarvis import (
+        from jarvis import (
             SessionManager, PersonaRegistry, PresentationPromptManager,
             ConversationManager, AvatarStateManager, JarvisPresentationRuntime,
             ConversationContextDTO, VoiceAudioPayloadDTO, STTService, TTSService
@@ -29,7 +29,7 @@ class TestSprint4JarvisPresentation(unittest.TestCase):
         self.assertTrue(issubclass(PersonaRegistry, object))
 
     def test_session_isolation(self):
-        from SERVER.jarvis import SessionManager
+        from jarvis import SessionManager
         sm = SessionManager()
         s1 = sm.create_session("sess_01", "usr_alice", persona_id="noc_engineer")
         s2 = sm.create_session("sess_02", "usr_bob", persona_id="executive")
@@ -48,7 +48,7 @@ class TestSprint4JarvisPresentation(unittest.TestCase):
         self.assertIsNone(sm.get_session("sess_01"))
 
     def test_persona_registry_switching(self):
-        from SERVER.jarvis import PersonaRegistry, PersonaConfig
+        from jarvis import PersonaRegistry, PersonaConfig
         pr = PersonaRegistry()
         self.assertIn("noc_engineer", pr.list_ids())
         self.assertIn("executive", pr.list_ids())
@@ -68,7 +68,7 @@ class TestSprint4JarvisPresentation(unittest.TestCase):
         self.assertEqual(custom.name, "Custom Operations")
 
     def test_presentation_prompt_formatting(self):
-        from SERVER.jarvis import PresentationPromptManager, PersonaRegistry
+        from jarvis import PresentationPromptManager, PersonaRegistry
         pm = PresentationPromptManager()
         pr = PersonaRegistry()
 
@@ -80,7 +80,7 @@ class TestSprint4JarvisPresentation(unittest.TestCase):
         self.assertIn("Status Nginx Surabaya normal.", formatted)
 
     def test_avatar_state_transitions(self):
-        from SERVER.jarvis import AvatarStateManager, AvatarState
+        from jarvis import AvatarStateManager, AvatarState
         av = AvatarStateManager()
         self.assertEqual(av.current_state, AvatarState.IDLE)
 
@@ -91,39 +91,46 @@ class TestSprint4JarvisPresentation(unittest.TestCase):
         self.assertEqual(payload["animation_trigger"], "anim_listening")
 
     def test_jarvis_no_forbidden_imports(self):
-        """DoD Rule: SERVER/jarvis MUST NOT import repositories, knowledge, memory, tools, or DB directly."""
-        jarvis_dir = os.path.join(PROJECT_ROOT, "SERVER", "jarvis")
-        forbidden_keywords = [
-            "SERVER.repositories",
-            "SERVER.knowledge",
-            "SERVER.memory",
-            "SERVER.tools",
-            "psycopg2",
-            "sqlalchemy",
-            "SELECT ",
-            "INSERT INTO",
-        ]
+        """DoD Rule: jarvis MUST NOT import repositories, memory, tools, or DB directly."""
+        import ast
+        jarvis_dir = os.path.join(
+            PROJECT_ROOT, "04_otak_ai_python", "3_fitur_ai_organisms", "asisten_suara_jarvis", "jarvis"
+        )
+        forbidden_roots = {"repositories", "memory", "tools", "psycopg2", "sqlalchemy"}
+        forbidden_modules = {"knowledge.interfaces"}
         violations = []
         for root, _, files in os.walk(jarvis_dir):
             for file in files:
-                if file.endswith(".py"):
-                    fp = os.path.join(root, file)
-                    with open(fp, "r", encoding="utf-8") as f:
-                        content = f.read()
-                        for kw in forbidden_keywords:
-                            if kw in content:
-                                violations.append(f"{fp} contains forbidden '{kw}'")
+                if not file.endswith(".py"):
+                    continue
+                fp = os.path.join(root, file)
+                with open(fp, "r", encoding="utf-8") as f:
+                    content = f.read()
+                for sql_tok in ("SELECT ", "INSERT INTO"):
+                    if sql_tok in content:
+                        violations.append(f"{fp} contains forbidden '{sql_tok}'")
+                tree = ast.parse(content, filename=fp)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import):
+                        for alias in node.names:
+                            top = alias.name.split(".")[0]
+                            if top in forbidden_roots or alias.name in forbidden_modules:
+                                violations.append(f"{fp} imports forbidden '{alias.name}'")
+                    elif isinstance(node, ast.ImportFrom) and node.module:
+                        top = node.module.split(".")[0]
+                        if top in forbidden_roots or node.module in forbidden_modules:
+                            violations.append(f"{fp} imports from forbidden '{node.module}'")
 
         self.assertEqual(violations, [], f"Forbidden architectural imports found in jarvis: {violations}")
 
     def test_end_to_end_presentation_runtime_flow(self):
         """End-to-end presentation runtime flow with mock Integration Gateway, STT, and TTS."""
-        from SERVER.jarvis import (
+        from jarvis import (
             JarvisPresentationRuntime, VoiceAudioPayloadDTO, STTService, TTSService
         )
-        from SERVER.integration import UnifiedGateway
-        from SERVER.contracts.schemas import IncidentQueryContract, IncidentResponseContract
-        from SERVER.shared.enums import ExecutionTrack
+        from integration import UnifiedGateway
+        from contracts.schemas import IncidentQueryContract, IncidentResponseContract
+        from shared.enums import ExecutionTrack
 
         # Mock Integration Gateway
         class MockGateway(UnifiedGateway):

@@ -38,7 +38,7 @@ def test_p12_nav_router_client_rbac_is_fail_closed():
 
 
 def test_p12_nginx_csp_and_hsts_hardened():
-    conf = _read("docker/nginx/nginx_ha.conf")
+    conf = _read("05_infrastruktur_dan_database/pengaman_gerbang_nginx/nginx_ha.conf")
     assert "Strict-Transport-Security" in conf
     assert "unsafe-eval" not in conf
     assert "object-src 'none'" in conf

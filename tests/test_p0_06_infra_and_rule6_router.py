@@ -6,7 +6,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from SERVER.python_ai_core.routers.api_router import ApiRouter
+from routers.api_router import ApiRouter
 
 
 def test_p06_api_router_rule6_non_200_and_policy_guard():
@@ -38,7 +38,9 @@ def test_p06_api_router_rule6_non_200_and_policy_guard():
 
 
 def test_p06_nginx_blocks_public_uploads_and_webhook_bypass():
-    nginx_conf_path = os.path.join(ROOT, "docker", "nginx", "nginx_ha.conf")
+    nginx_conf_path = os.path.join(
+        ROOT, "05_infrastruktur_dan_database", "pengaman_gerbang_nginx", "nginx_ha.conf"
+    )
     with open(nginx_conf_path, "r", encoding="utf-8") as f:
         conf = f.read()
 
@@ -52,14 +54,25 @@ def test_p06_nginx_blocks_public_uploads_and_webhook_bypass():
 
 
 def test_p06_compose_internal_ports_bound_to_loopback():
-    nats_compose = os.path.join(ROOT, "config", "nats_cluster", "docker-compose.nats-cluster.yml")
+    nats_compose = os.path.join(
+        ROOT,
+        "05_infrastruktur_dan_database",
+        "pengaturan_broker_dan_cache",
+        "nats_cluster",
+        "docker-compose.nats-cluster.yml",
+    )
     with open(nats_compose, "r", encoding="utf-8") as f:
         nats_txt = f.read()
     for port in ("4222:4222", "6222:6222", "8222:8222", "4223:4223", "6223:6223", "8223:8223"):
         assert f"127.0.0.1:{port}" in nats_txt
         assert not re.search(rf'["\']{port}["\']', nats_txt)
 
-    ha_compose = os.path.join(ROOT, "docker-compose.ha.yml")
+    ha_compose = os.path.join(
+        ROOT,
+        "05_infrastruktur_dan_database",
+        "pengaturan_kontainer_docker",
+        "docker-compose.ha.yml",
+    )
     with open(ha_compose, "r", encoding="utf-8") as f:
         ha_txt = f.read()
     for port in ("5432:5432", "5433:5432", "4222:4222"):

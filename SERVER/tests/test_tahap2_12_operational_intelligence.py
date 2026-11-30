@@ -15,15 +15,15 @@ Menguji 10 modul Inteligensi Operasional:
 """
 import unittest
 import asyncio
-from SERVER.health.self_health import SystemSelfHealthScore
-from SERVER.health.health_engine import OperationalHealthEngine
-from SERVER.orchestrator.cognitive.evidence_collector import EvidenceCollector
-from SERVER.orchestrator.cognitive.root_cause_graph import RootCauseGraphBuilder
-from SERVER.orchestrator.cognitive.self_reflection import SelfReflectionEngine
-from SERVER.orchestrator.cognitive.explanation_engine import ExplanationEngine
-from SERVER.orchestrator.cognitive.capability_registry import CapabilityRegistry
-from SERVER.orchestrator.cognitive.operational_journal import AIOperationalJournalManager
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from health.self_health import SystemSelfHealthScore
+from health.health_engine import OperationalHealthEngine
+from orchestrator.cognitive.evidence_collector import EvidenceCollector
+from orchestrator.cognitive.root_cause_graph import RootCauseGraphBuilder
+from orchestrator.cognitive.self_reflection import SelfReflectionEngine
+from orchestrator.cognitive.explanation_engine import ExplanationEngine
+from orchestrator.cognitive.capability_registry import CapabilityRegistry
+from orchestrator.cognitive.operational_journal import AIOperationalJournalManager
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestOperationalIntelligenceSuite(unittest.TestCase):

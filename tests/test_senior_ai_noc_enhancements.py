@@ -16,8 +16,17 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT / "SERVER/python_ai_core") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "SERVER/python_ai_core"))
+AI_ROOT = REPO_ROOT / "04_otak_ai_python"
+for sub in (
+    "",
+    "1_aturan_dan_validasi_atoms",
+    "2_penghubung_ai_molecules",
+    "3_fitur_ai_organisms/analisis_akar_masalah_rca",
+    "3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai",
+):
+    p = str(AI_ROOT / sub if sub else AI_ROOT)
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 from cognition.causal_engine import CausalReasoningEngine
 from core.event_correlation_engine import EventCorrelationEngine

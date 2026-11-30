@@ -17,17 +17,17 @@ Menguji 11 modul Platform AI Otonom:
   11. Gateway Autonomous Platform Integration
 """
 import unittest
-from SERVER.orchestrator.autonomous.mission_manager import MissionManager
-from SERVER.orchestrator.autonomous.resource_manager import ResourceManager
-from SERVER.orchestrator.autonomous.workflow_planner import WorkflowPlanner
-from SERVER.orchestrator.autonomous.multi_agent_collaboration import MultiAgentCollaborationEngine
-from SERVER.orchestrator.autonomous.operational_knowledge_graph import OperationalKnowledgeGraphBuilder
-from SERVER.orchestrator.autonomous.memory_graph import MemoryGraphIndex
-from SERVER.orchestrator.autonomous.experience_engine import AIExperienceEngine
-from SERVER.orchestrator.autonomous.continuous_improvement import ContinuousImprovementEngine
-from SERVER.orchestrator.autonomous.digital_twin_builder import DigitalTwinBuilder
-from SERVER.orchestrator.autonomous.task_scheduler import TaskSchedulerManager
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from orchestrator.autonomous.mission_manager import MissionManager
+from orchestrator.autonomous.resource_manager import ResourceManager
+from orchestrator.autonomous.workflow_planner import WorkflowPlanner
+from orchestrator.autonomous.multi_agent_collaboration import MultiAgentCollaborationEngine
+from orchestrator.autonomous.operational_knowledge_graph import OperationalKnowledgeGraphBuilder
+from orchestrator.autonomous.memory_graph import MemoryGraphIndex
+from orchestrator.autonomous.experience_engine import AIExperienceEngine
+from orchestrator.autonomous.continuous_improvement import ContinuousImprovementEngine
+from orchestrator.autonomous.digital_twin_builder import DigitalTwinBuilder
+from orchestrator.autonomous.task_scheduler import TaskSchedulerManager
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestAutonomousPlatformSuite(unittest.TestCase):

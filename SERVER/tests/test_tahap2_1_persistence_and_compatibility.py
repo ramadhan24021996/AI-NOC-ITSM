@@ -19,16 +19,16 @@ if PROJECT_ROOT not in sys.path:
 
 class TestTahap21PersistenceAndCompatibility(unittest.TestCase):
     def test_compatibility_layer_imports(self):
-        from SERVER.compatibility import (
+        from compatibility import (
             LegacyModelAdapter, LegacyRepositoryBridge, LegacyEventBridge, LegacyAPIBridge, MigrationAdapter
         )
         self.assertTrue(issubclass(LegacyModelAdapter, object))
         self.assertTrue(MigrationAdapter.is_migration_active())
 
     def test_legacy_model_and_api_bridges(self):
-        from SERVER.compatibility import LegacyModelAdapter, LegacyAPIBridge
-        from SERVER.contracts.schemas import IncidentResponseContract
-        from SERVER.shared.enums import ExecutionTrack
+        from compatibility import LegacyModelAdapter, LegacyAPIBridge
+        from contracts.schemas import IncidentResponseContract
+        from shared.enums import ExecutionTrack
 
         # Model conversion test
         raw_dict = {"chunk_id": "c1", "title": "SOP Nginx", "text": "Content", "trust_rating": "official_vendor"}
@@ -50,7 +50,7 @@ class TestTahap21PersistenceAndCompatibility(unittest.TestCase):
         self.assertEqual(legacy_resp["answer"], "BGP normal")
 
     def test_postgres_incident_repository(self):
-        from SERVER.repositories import PostgresIncidentRepository
+        from repositories import PostgresIncidentRepository
         repo = PostgresIncidentRepository()
 
         # Add entity
@@ -79,7 +79,7 @@ class TestTahap21PersistenceAndCompatibility(unittest.TestCase):
         self.assertIsNone(repo.get_by_id(eid))
 
     def test_pgvector_knowledge_repository(self):
-        from SERVER.repositories import PgVectorRepository
+        from repositories import PgVectorRepository
         v_repo = PgVectorRepository()
 
         v_repo.upsert_embedding("chunk_1", [1.0, 0.0, 0.0], {"title": "Nginx SOP"})
@@ -100,7 +100,7 @@ class TestTahap21PersistenceAndCompatibility(unittest.TestCase):
         self.assertEqual(results_after[0][0], "chunk_3")
 
     def test_redis_state_manager(self):
-        from SERVER.repositories import RedisStateManager
+        from repositories import RedisStateManager
         redis_mgr = RedisStateManager()
 
         redis_mgr.set_state("session:1001", {"user_id": "usr_alice", "step": "diagnosing"})
@@ -115,7 +115,7 @@ class TestTahap21PersistenceAndCompatibility(unittest.TestCase):
         self.assertIsNone(redis_mgr.get_state("session:1001"))
 
     def test_postgres_unit_of_work(self):
-        from SERVER.repositories import PostgresUnitOfWork
+        from repositories import PostgresUnitOfWork
         uow = PostgresUnitOfWork()
 
         with uow:

@@ -29,7 +29,7 @@ class _DummyContext:
 
 def _make_handler():
     from types import SimpleNamespace
-    from SERVER.jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
+    from jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
 
     class _H(IntentQueryHandlerMixin):
         noc_bridge = None

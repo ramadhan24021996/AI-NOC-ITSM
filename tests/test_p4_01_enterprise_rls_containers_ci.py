@@ -15,7 +15,12 @@ def test_p41_real_orr_gate_static_and_config_checks():
 
 
 def test_p41_rls_migration_is_fail_closed():
-    sql = (ROOT / "SERVER/database/migration_p4_row_level_security.sql").read_text(encoding="utf-8")
+    sql = (
+        ROOT
+        / "05_infrastruktur_dan_database"
+        / "riwayat_migrasi_database"
+        / "migration_p4_row_level_security.sql"
+    ).read_text(encoding="utf-8")
     for tbl in ("fleet_incidents", "fleet_devices", "fleet_printers", "chat_sessions", "ai_approval_logs"):
         assert tbl in sql
     assert "ENABLE ROW LEVEL SECURITY" in sql

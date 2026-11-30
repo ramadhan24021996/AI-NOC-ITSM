@@ -25,7 +25,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 1: Telemetry Normalizer ──────────────────────────────────────────
     def test_netdata_normalizer(self):
-        from SERVER.integration.telemetry import TelemetryNormalizer
+        from integration.telemetry import TelemetryNormalizer
         normalizer = TelemetryNormalizer()
         dto = normalizer.normalize_netdata({
             "hostname": "srv-db-01",
@@ -40,7 +40,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
         self.assertEqual(dto.value, 96.5)
 
     def test_agent_normalizer(self):
-        from SERVER.integration.telemetry import TelemetryNormalizer
+        from integration.telemetry import TelemetryNormalizer
         normalizer = TelemetryNormalizer()
         dto = normalizer.normalize_agent({
             "device_id": "pc-client-101",
@@ -54,7 +54,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 2: Telemetry Validator ───────────────────────────────────────────
     def test_telemetry_validator_rejects_nan_value(self):
-        from SERVER.integration.telemetry import TelemetryValidator, NormalizedTelemetryDTO
+        from integration.telemetry import TelemetryValidator, NormalizedTelemetryDTO
         validator = TelemetryValidator()
         dto = NormalizedTelemetryDTO(
             telemetry_id="TEL-001",
@@ -73,7 +73,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
         self.assertIn("NaN", reason)
 
     def test_telemetry_validator_rejects_missing_device_id(self):
-        from SERVER.integration.telemetry import TelemetryValidator, NormalizedTelemetryDTO
+        from integration.telemetry import TelemetryValidator, NormalizedTelemetryDTO
         validator = TelemetryValidator()
         dto = NormalizedTelemetryDTO(
             telemetry_id="TEL-002",
@@ -93,7 +93,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 3: Telemetry Correlation Engine ──────────────────────────────────
     def test_correlation_engine_multi_source_high_confidence(self):
-        from SERVER.integration.telemetry import (
+        from integration.telemetry import (
             TelemetryCorrelationEngine, TelemetryNormalizer
         )
         engine = TelemetryCorrelationEngine()
@@ -121,7 +121,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 4: NetdataReceiver & AgentReceiver ───────────────────────────────
     def test_netdata_and_agent_receivers_pipeline(self):
-        from SERVER.integration.telemetry import NetdataReceiver, AgentReceiver
+        from integration.telemetry import NetdataReceiver, AgentReceiver
 
         events_published = []
 
@@ -152,10 +152,10 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 5: STT and TTS Providers ─────────────────────────────────────────
     def test_stt_and_tts_providers(self):
-        from SERVER.jarvis.voice import (
+        from jarvis.voice import (
             STTService, TTSService, WhisperSTTProvider, EdgeTTSProvider
         )
-        from SERVER.jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
+        from jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
 
         stt = STTService(provider=WhisperSTTProvider(model_size="base"))
         tts = TTSService(provider=EdgeTTSProvider())
@@ -175,7 +175,7 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 5b: Wake Word Detector ──────────────────────────────────────────
     def test_wake_word_detector(self):
-        from SERVER.jarvis.voice import WakeWordDetector
+        from jarvis.voice import WakeWordDetector
         detector = WakeWordDetector()
 
         # 1. Detection
@@ -193,11 +193,11 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
 
     # ── Test 6: Jarvis Presentation Runtime End-to-End Voice ─────────────────
     def test_jarvis_presentation_runtime_voice_e2e(self):
-        from SERVER.jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
-        from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
-        from SERVER.orchestrator.coordinator.noc_execution_coordinator import NOCExecutionCoordinator
-        from SERVER.jarvis.voice import STTService, TTSService
-        from SERVER.jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
+        from jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
+        from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+        from orchestrator.coordinator.noc_execution_coordinator import NOCExecutionCoordinator
+        from jarvis.voice import STTService, TTSService
+        from jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
 
         coordinator = NOCExecutionCoordinator()
         gateway = NOCIntegrationGateway(coordinator=coordinator)
@@ -226,7 +226,9 @@ class TestTahap26TelemetryAndVoice(unittest.TestCase):
     def test_no_legacy_adapters_imported(self):
         """Aturan Arsitektur: Tidak ada import Zabbix atau MikroTik adapter."""
         import ast
-        server_root = os.path.join(PROJECT_ROOT, "SERVER", "integration")
+        server_root = os.path.join(
+            PROJECT_ROOT, "04_otak_ai_python", "2_penghubung_ai_molecules", "integration"
+        )
         forbidden = ["zabbix", "mikrotik"]
         violations = []
         for root, _, files in os.walk(server_root):

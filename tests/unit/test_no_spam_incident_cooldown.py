@@ -10,7 +10,7 @@ import logging
 import unittest
 from unittest.mock import MagicMock, patch
 
-from SERVER.jarvis.proactive.jarvis_proactive_announcer import (
+from jarvis.proactive.jarvis_proactive_announcer import (
     ProactiveEvent,
     AlertCooldownManager,
     GlobalRateLimiter,
@@ -20,7 +20,7 @@ from SERVER.jarvis.proactive.jarvis_proactive_announcer import (
     COOLDOWN_CONFIG,
     PERMANENT_COOLDOWN_TYPES,
 )
-from SERVER.python_ai_core.core.logger import DuplicateLogFilter
+from core.logger import DuplicateLogFilter
 
 
 class TestAlertCooldownManager(unittest.TestCase):
@@ -173,7 +173,7 @@ class TestNarrativeContextMemory(unittest.TestCase):
 
 
 class TestJarvisProactiveAnnouncer(unittest.TestCase):
-    @patch("SERVER.jarvis.proactive.jarvis_proactive_announcer.LLMDynamicNarrator.generate")
+    @patch("jarvis.proactive.jarvis_proactive_announcer.LLMDynamicNarrator.generate")
     def test_announce_flow_and_suppression(self, mock_generate):
         mock_generate.return_value = "Perhatian. Insiden baru terdeteksi pada server utama."
 

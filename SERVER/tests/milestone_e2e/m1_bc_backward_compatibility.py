@@ -13,12 +13,19 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-CORE_PATH = os.path.join(PROJECT_ROOT, "SERVER", "python_ai_core")
+CORE_PATH = os.path.join(PROJECT_ROOT, "04_otak_ai_python")
 NEW_DOMAINS = [
-    "SERVER/shared", "SERVER/contracts", "SERVER/knowledge",
-    "SERVER/memory", "SERVER/tools", "SERVER/ai_kernel",
-    "SERVER/orchestrator", "SERVER/integration",
-    "SERVER/repositories", "SERVER/enterprise", "SERVER/security",
+    "04_otak_ai_python/2_penghubung_ai_molecules/shared",
+    "04_otak_ai_python/1_aturan_dan_validasi_atoms/contracts",
+    "04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/knowledge",
+    "04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/memory",
+    "04_otak_ai_python/2_penghubung_ai_molecules/tools",
+    "04_otak_ai_python/2_penghubung_ai_molecules/ai_kernel",
+    "04_otak_ai_python/3_fitur_ai_organisms/pembelajaran_mandiri/orchestrator",
+    "04_otak_ai_python/2_penghubung_ai_molecules/integration",
+    "04_otak_ai_python/2_penghubung_ai_molecules/repositories",
+    "04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/enterprise",
+    "04_otak_ai_python/2_penghubung_ai_molecules/security",
 ]
 
 
@@ -26,10 +33,10 @@ class BC01_CoreModulesIntact(unittest.TestCase):
     """BC-01: Critical python_ai_core files are still present and parse cleanly."""
 
     PROTECTED_FILES = [
-        "llm_router.py",
-        "ai_supervisor.py",
-        "ai_safety_layer.py",
-        "state_machine.py",
+        "2_penghubung_ai_molecules/llm_router.py",
+        "4_jalur_layanan_templates/ai_supervisor.py",
+        "2_penghubung_ai_molecules/ai_safety_layer.py",
+        "2_penghubung_ai_molecules/state_machine.py",
     ]
 
     def test_protected_files_exist(self):
@@ -127,12 +134,12 @@ class BC04_NATSSubjectsUnchanged(unittest.TestCase):
     KNOWN_SUBJECTS = ["subscribe", "publish", "jetstream"]
 
     def test_nats_bridge_still_exists(self):
-        nats_bridge = os.path.join(CORE_PATH, "supervisor", "nats_bridge.py")
+        nats_bridge = os.path.join(CORE_PATH, "4_jalur_layanan_templates", "supervisor", "nats_bridge.py")
         self.assertTrue(os.path.exists(nats_bridge),
                         "NATS bridge file missing — subjects may have changed")
 
     def test_nats_subject_strings_present(self):
-        nats_bridge = os.path.join(CORE_PATH, "supervisor", "nats_bridge.py")
+        nats_bridge = os.path.join(CORE_PATH, "4_jalur_layanan_templates", "supervisor", "nats_bridge.py")
         if not os.path.exists(nats_bridge):
             self.skipTest("nats_bridge.py not found")
         with open(nats_bridge, encoding="utf-8") as f:
@@ -145,7 +152,11 @@ class BC04_NATSSubjectsUnchanged(unittest.TestCase):
 class BC05_GoPortalUntouched(unittest.TestCase):
     """BC-05: Go portal backend directories exist and were not modified by sprints."""
 
-    GO_DIRS = ["portal", "CLIENT_DISTRIBUSI_GO"]
+    GO_DIRS = [
+        "02_program_siap_jalan_apps/server_portal_web",
+        "02_program_siap_jalan_apps/agen_windows_endpoint",
+        "03_logika_server_go",
+    ]
 
     def test_go_directories_exist(self):
         for go_dir in self.GO_DIRS:

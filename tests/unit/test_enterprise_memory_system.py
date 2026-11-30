@@ -6,14 +6,13 @@ import uuid
 
 # Ensure SERVER package is importable
 repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-server_path = os.path.join(repo_root, "SERVER")
-python_ai_core_path = os.path.join(server_path, "python_ai_core")
+for _rel in ("04_otak_ai_python/2_penghubung_ai_molecules",):
+    _p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", _rel))
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 
-if server_path not in sys.path:
-    sys.path.append(server_path)
-if python_ai_core_path in sys.path:
-    sys.path.remove(python_ai_core_path)
-sys.path.insert(0, python_ai_core_path)
 
 from memory.short_term_memory import ShortTermMemoryManager
 from memory.long_term_memory import LongTermMemoryManager

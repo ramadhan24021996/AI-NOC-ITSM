@@ -28,7 +28,7 @@ log_err() {
     echo -e "${COLOR_RED}[DEPLOY-ERROR]${COLOR_RESET} $1"
 }
 
-COMPOSE_FILE="docker-compose.ha.yml"
+COMPOSE_FILE="05_infrastruktur_dan_database/pengaturan_kontainer_docker/docker-compose.ha.yml"
 
 log_info "Starting Enterprise HA Production Deployment Sequencing..."
 

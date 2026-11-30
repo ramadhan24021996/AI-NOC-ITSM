@@ -56,7 +56,7 @@ class ORRGateEvaluator:
         return True
 
     def check_orr3_nginx_hardening(self) -> bool:
-        conf = self._read("docker/nginx/nginx_ha.conf")
+        conf = self._read("05_infrastruktur_dan_database/pengaman_gerbang_nginx/nginx_ha.conf")
         return (
             "location ^~ /uploads/" in conf
             and "location ^~ /webhook/" in conf
@@ -66,12 +66,12 @@ class ORRGateEvaluator:
         )
 
     def check_orr4_redis_auth_config(self) -> bool:
-        conf = self._read("docker/redis/redis_auth.conf")
+        conf = self._read("05_infrastruktur_dan_database/pengaturan_broker_dan_cache/redis/redis_auth.conf")
         return "maxmemory-policy noeviction" in conf and "appendonly yes" in conf
 
     def check_orr5_compose_hardening(self) -> bool:
-        ha = self._read("docker-compose.ha.yml")
-        nats = self._read("config/nats_cluster/docker-compose.nats-cluster.yml")
+        ha = self._read("05_infrastruktur_dan_database/pengaturan_kontainer_docker/docker-compose.ha.yml")
+        nats = self._read("05_infrastruktur_dan_database/pengaturan_broker_dan_cache/nats_cluster/docker-compose.nats-cluster.yml")
         return (
             "127.0.0.1:5432:5432" in ha
             and "127.0.0.1:4222:4222" in ha
@@ -83,7 +83,7 @@ class ORRGateEvaluator:
         )
 
     def check_orr6_rls_migration(self) -> bool:
-        sql = self._read("SERVER/database/migration_p4_row_level_security.sql")
+        sql = self._read("05_infrastruktur_dan_database/riwayat_migrasi_database/migration_p4_row_level_security.sql")
         return (
             "ENABLE ROW LEVEL SECURITY" in sql
             and "FORCE ROW LEVEL SECURITY" in sql

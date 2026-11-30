@@ -18,16 +18,16 @@ import os
 import shutil
 import tempfile
 import unittest
-from SERVER.orchestrator.governance.decision_critic import DecisionCriticEngine
-from SERVER.orchestrator.governance.cross_validator import CrossValidationEngine
-from SERVER.orchestrator.governance.sop_compliance import SOPComplianceEngine
-from SERVER.orchestrator.governance.multi_llm_consensus import MultiLLMConsensusEngine
-from SERVER.orchestrator.governance.recommendation_reviewer import RecommendationReviewer
-from SERVER.orchestrator.governance.decision_drift import DecisionDriftDetector
-from SERVER.orchestrator.governance.human_override_learning import HumanOverrideLearningEngine
-from SERVER.orchestrator.governance.confidence_calibrator import ConfidenceCalibrationEngine
-from SERVER.memory.staging_manager import MemoryStagingManager
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from orchestrator.governance.decision_critic import DecisionCriticEngine
+from orchestrator.governance.cross_validator import CrossValidationEngine
+from orchestrator.governance.sop_compliance import SOPComplianceEngine
+from orchestrator.governance.multi_llm_consensus import MultiLLMConsensusEngine
+from orchestrator.governance.recommendation_reviewer import RecommendationReviewer
+from orchestrator.governance.decision_drift import DecisionDriftDetector
+from orchestrator.governance.human_override_learning import HumanOverrideLearningEngine
+from orchestrator.governance.confidence_calibrator import ConfidenceCalibrationEngine
+from memory.staging_manager import MemoryStagingManager
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestAIDecisionGovernanceSuite(unittest.TestCase):

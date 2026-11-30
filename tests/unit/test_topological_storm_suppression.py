@@ -26,15 +26,17 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-PYTHON_AI_CORE = os.path.join(PROJECT_ROOT, "SERVER", "python_ai_core")
-if PYTHON_AI_CORE in sys.path:
-    sys.path.remove(PYTHON_AI_CORE)
+for _rel in ("04_otak_ai_python/2_penghubung_ai_molecules",):
+    _p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", _rel))
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 if PROJECT_ROOT in sys.path:
     sys.path.remove(PROJECT_ROOT)
-sys.path.insert(0, PYTHON_AI_CORE)
 sys.path.insert(0, PROJECT_ROOT)
 
-from SERVER.python_ai_core.cognition.diagnostic_prober import EpisodeDeduplicator
+from cognition.diagnostic_prober import EpisodeDeduplicator
 
 
 class TestTopologicalStormSuppression(unittest.TestCase):
@@ -118,7 +120,7 @@ class TestTopologicalStormSuppression(unittest.TestCase):
 
     def test_04_ingest_gate_short_circuits_in_incident_triage(self):
         """Scenario 4: incident_triage.message_handler acks NATS message and short-circuits on storm suppression."""
-        from SERVER.python_ai_core.supervisor.handlers import incident_triage
+        from supervisor.handlers import incident_triage
 
         mock_msg = MagicMock()
         mock_msg.data = json.dumps({

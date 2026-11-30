@@ -17,7 +17,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from SERVER.shared.constants import (
+from shared.constants import (
     FAST_TRACK_MAX_LATENCY_MS,
     STANDARD_TRACK_MAX_LATENCY_MS,
     CRITICAL_TRACK_MAX_LATENCY_MS,
@@ -35,7 +35,7 @@ class PERF01_DomainLayerLatencyBudget(unittest.TestCase):
     """PERF-01: Domain layer contract/DTO operations complete within Fast Track budget."""
 
     def test_contract_creation_within_fast_track_budget(self):
-        from SERVER.contracts.schemas import IncidentQueryContract
+        from contracts.schemas import IncidentQueryContract
 
         def create_100_contracts():
             for i in range(100):
@@ -54,7 +54,7 @@ class PERF01_DomainLayerLatencyBudget(unittest.TestCase):
                         f"{FAST_TRACK_MAX_LATENCY_MS}ms budget")
 
     def test_evidence_score_computation_within_fast_track_budget(self):
-        from SERVER.shared.adapters import compute_composite_evidence_score
+        from shared.adapters import compute_composite_evidence_score
 
         def compute_500_scores():
             for _ in range(500):
@@ -69,7 +69,7 @@ class PERF01_DomainLayerLatencyBudget(unittest.TestCase):
                         f"{FAST_TRACK_MAX_LATENCY_MS}ms budget")
 
     def test_event_hash_computation_within_standard_track_budget(self):
-        from SERVER.enterprise.event_sourcing.event_store import ImmutableEventEntry
+        from enterprise.event_sourcing.event_store import ImmutableEventEntry
 
         def hash_200_events():
             prev_hash = "GENESIS"
@@ -95,7 +95,7 @@ class PERF02_TaskQueueThroughput(unittest.TestCase):
     """PERF-02: TaskQueue enqueue/dequeue does not accumulate backlog under load."""
 
     def test_queue_drains_fully_under_sustained_load(self):
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.queue.task_queue import TaskQueue
         queue = TaskQueue(max_size=10_000)
 
         # Enqueue 5000 tasks
@@ -121,7 +121,7 @@ class PERF02_TaskQueueThroughput(unittest.TestCase):
 
     def test_queue_overflow_does_not_block(self):
         """Overflow must return False immediately — never block the caller."""
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.queue.task_queue import TaskQueue
         queue = TaskQueue(max_size=5)
         for i in range(5):
             queue.enqueue(i)
@@ -140,8 +140,8 @@ class PERF03_MemoryStability(unittest.TestCase):
     """PERF-03: Repeated domain operations do not accumulate unreclaimed objects."""
 
     def test_no_object_accumulation_over_repeated_runs(self):
-        from SERVER.contracts.schemas import IncidentQueryContract
-        from SERVER.shared.adapters import compute_composite_evidence_score
+        from contracts.schemas import IncidentQueryContract
+        from shared.adapters import compute_composite_evidence_score
 
         # Warm-up pass
         for i in range(100):

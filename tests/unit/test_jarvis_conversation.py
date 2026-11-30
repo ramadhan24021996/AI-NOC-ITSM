@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
-from SERVER.jarvis.conversation.conversation_manager import ConversationManager
-from SERVER.jarvis.conversation.conversational_llm import ChatReply, ConversationalLLMEngine
-from SERVER.jarvis.runtime.intent_chat_handler import IntentChatHandlerMixin
+from jarvis.conversation.conversation_manager import ConversationManager
+from jarvis.conversation.conversational_llm import ChatReply, ConversationalLLMEngine
+from jarvis.runtime.intent_chat_handler import IntentChatHandlerMixin
 
 
 class _Handler(IntentChatHandlerMixin):
@@ -112,7 +112,7 @@ class TestChatHandler(unittest.TestCase):
 
 class TestAgenticModelFallback(unittest.TestCase):
     def test_dispatcher_falls_back_to_next_model(self):
-        from SERVER.jarvis.agentic.agentic_dispatcher import AgenticDispatcher
+        from jarvis.agentic.agentic_dispatcher import AgenticDispatcher
         d = AgenticDispatcher(MagicMock())
         d._models = ["dead-model", "good-model"]
         calls = []
@@ -126,7 +126,7 @@ class TestAgenticModelFallback(unittest.TestCase):
         self.assertEqual(calls, ["dead-model", "good-model"])
 
     def test_no_retired_model_default(self):
-        from SERVER.jarvis.conversation.conversational_llm import resolve_gemini_models
+        from jarvis.conversation.conversational_llm import resolve_gemini_models
         self.assertNotIn("gemini-2.5-flash", resolve_gemini_models())
 
     def test_auto_mode_human_fallback_answers_all_conversations(self):
@@ -147,7 +147,7 @@ class TestAgenticModelFallback(unittest.TestCase):
             self.assertIn(expected_sub, reply.text)
 
     def test_intent_router_routes_natural_conversation_to_chat(self):
-        from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
+        from jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
         router = JarvisCommandIntentRouter()
         for q in ["apa kabar jarvis", "terima kasih banyak", "menurut kamu gimana", "ceritakan lelucon"]:
             res = router.classify(q)

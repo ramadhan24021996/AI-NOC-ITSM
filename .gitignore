@@ -13,6 +13,12 @@ docker/nginx/.htpasswd
 portal/ai_config.json
 portal/remote_settings.json
 SERVER/python_ai_core/ai_config.json
+05_infrastruktur_dan_database/pengaman_gerbang_nginx/.htpasswd
+05_infrastruktur_dan_database/config_ai_dan_portal/ai_config.json
+05_infrastruktur_dan_database/config_ai_dan_portal/remote_settings.json
+05_infrastruktur_dan_database/config_ai_dan_portal/data/
+05_infrastruktur_dan_database/pengaturan_kontainer_docker/.env
+04_otak_ai_python/.env
 n8n_docker/netdata_lib/netdata.api.key
 SERVER/n8n_docker/netdata_config/.environment
 n8n_docker/netdata_config/.environment
@@ -158,3 +164,7 @@ backup_trash/
 **/backup_trash/
 FOLDER LAMA/
 SERVER/jarvis/audit/logs/*.jsonl
+04_otak_ai_python/3_fitur_ai_organisms/asisten_suara_jarvis/jarvis/audit/logs/*.jsonl
+04_otak_ai_python/auto_generated_sops/.episodic_memory/
+04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/memory/staging/
+04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/memory/archiver/storage/

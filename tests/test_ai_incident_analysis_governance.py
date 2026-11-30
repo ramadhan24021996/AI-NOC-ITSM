@@ -75,7 +75,7 @@ def test_ws_ia2_action_verifier_and_triage_background_verification():
     2. incident_triage.py runs run_background_verification ONLY when action_executed starts with
        AUTO_EXECUTED or EXECUTING_ (never inside the else: branch!).
     """
-    from SERVER.python_ai_core.verification.action_verifier import ActionVerifier
+    from verification.action_verifier import ActionVerifier
 
     verifier = ActionVerifier(db_conn=None, rollback_engine=None, shadow_mode=True)
     verifier._fetch_current_metrics = MagicMock(
@@ -100,14 +100,14 @@ def test_ws_ia2_action_verifier_and_triage_background_verification():
     assert fail_res["success"] is False
     assert fail_res["failure_reason"] == "VERIFY_TIMEOUT"
 
-    # Check incident_triage.py indentation & condition
+    # Check triage execution module indentation & condition
     triage_src = (
-        REPO_ROOT / "SERVER/python_ai_core/supervisor/handlers/incident_triage.py"
+        REPO_ROOT / "04_otak_ai_python/4_jalur_layanan_templates/supervisor/handlers/triage_execution.py"
     ).read_text(encoding="utf-8")
     assert 'action_executed.startswith("AUTO_EXECUTED")' in triage_src
-    # Ensure run_background_verification is before 'else:\n            exec_id = None'
+    # Ensure run_background_verification is before 'else:\n        exec_id = None'
     idx_verify = triage_src.index("run_background_verification(")
-    idx_else_none = triage_src.index("else:\n            exec_id = None")
+    idx_else_none = triage_src.index("else:\n        exec_id = None")
     assert idx_verify < idx_else_none, "run_background_verification must run inside the if-executed block, NOT in else!"
 
 
@@ -118,7 +118,7 @@ def test_ws_ia3_consensus_engine_honest_degradation():
     When all cloud providers fail, get_consensus_verdict must degrade confidence honestly (<= 0.45)
     and force HIGH risk (HITL) without mutating caller's historical_context list.
     """
-    from SERVER.python_ai_core.engines.consensus_engine import ConsensusEngine
+    from engines.consensus_engine import ConsensusEngine
 
     engine = ConsensusEngine()
     degraded = engine._simulated_verdict("Gemini-Test", "INCIDENT: CPU 99%", reason="HTTP 429")
@@ -156,7 +156,7 @@ def test_ws_ia4_llm_router_singleton_and_zombie_retry_quarantine():
     2. Retired gemini-1.5-flash / gemini-1.5-pro are replaced with gemini-3.1-flash-lite-preview / gemini-2.5-flash.
     3. ai_supervisor.py passes nc_client=nc to ai_retry_handler, and incident_retry.py quarantines NULL device_name rows.
     """
-    from SERVER.python_ai_core.engines.llm_router import LLMRouter, get_router
+    from engines.llm_router import LLMRouter, get_router
 
     r1 = get_router()
     r2 = get_router()
@@ -173,8 +173,8 @@ def test_ws_ia4_llm_router_singleton_and_zombie_retry_quarantine():
     assert r1.route_incident(30) == "gemini-3.1-flash-lite-preview"
     assert r1.route_incident(90) == "gemini-2.5-flash"
 
-    sup_src = (REPO_ROOT / "SERVER/python_ai_core/ai_supervisor.py").read_text(encoding="utf-8")
-    retry_src = (REPO_ROOT / "SERVER/python_ai_core/supervisor/handlers/incident_retry.py").read_text(encoding="utf-8")
+    sup_src = (REPO_ROOT / "04_otak_ai_python/4_jalur_layanan_templates/ai_supervisor.py").read_text(encoding="utf-8")
+    retry_src = (REPO_ROOT / "04_otak_ai_python/4_jalur_layanan_templates/supervisor/handlers/incident_retry.py").read_text(encoding="utf-8")
     assert "await ai_retry_handler(msg, nc_client=nc)" in sup_src
     assert "ABANDONED_NO_DEVICE" in retry_src
     assert "UPDATE incident_states SET status = 'ANALYZING'" in retry_src
@@ -183,12 +183,14 @@ def test_ws_ia4_llm_router_singleton_and_zombie_retry_quarantine():
 def test_ws_ia5_three_tier_cognitive_funnel():
     """
     WS-IA5:
-    incident_triage.py implements Tier-1 HypothesisEngine fast-track, adaptive max_debate_rounds,
+    incident_triage pipeline implements Tier-1 HypothesisEngine fast-track, adaptive max_debate_rounds,
     conditional OutputAdapterFacade synthesis with gemini-3.1-flash-lite-preview, and PENDING_VERIFICATION governance hook.
     """
-    triage_src = (
-        REPO_ROOT / "SERVER/python_ai_core/supervisor/handlers/incident_triage.py"
-    ).read_text(encoding="utf-8")
+    hdir = REPO_ROOT / "04_otak_ai_python/4_jalur_layanan_templates/supervisor/handlers"
+    triage_src = "\n".join(
+        (hdir / f).read_text(encoding="utf-8")
+        for f in ("incident_triage.py", "triage_debate.py", "triage_execution.py")
+    )
     assert "Tier-1 Deterministic Hypothesis Fast-Track" in triage_src
     assert "max_debate_rounds = 2 if severity_score >= 85 else 1" in triage_src
     assert 'model_version="gemini-3.1-flash-lite-preview"' in triage_src
@@ -208,8 +210,8 @@ def test_ws_ia6_system_wide_embeddings_taxonomy_and_auditor():
     4. portal/state_machine.go enforces Rule #6 Dual-Evidence Binding and portal/server_auditor.go
        checks AI Sub-Agents in agent_heartbeats + AI REST/JARVIS endpoints.
     """
-    from SERVER.python_ai_core.cognition.osi_taxonomy import classify_incident_layer
-    from SERVER.python_ai_core.engines.llm_router import get_router
+    from cognition.osi_taxonomy import classify_incident_layer
+    from engines.llm_router import get_router
 
     profile = classify_incident_layer("OSPF neighbor down and packet loss on gateway router, HTTP 503 timeout")
     assert isinstance(profile.primary_layer, int)
@@ -222,7 +224,7 @@ def test_ws_ia6_system_wide_embeddings_taxonomy_and_auditor():
     router = get_router()
     assert hasattr(router, "embed_text_768")
 
-    compose_src = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    compose_src = (REPO_ROOT / "05_infrastruktur_dan_database/pengaturan_kontainer_docker/docker-compose.yml").read_text(encoding="utf-8")
     assert "ENABLE_CHAOS_MONKEY=${ENABLE_CHAOS_MONKEY:-false}" in compose_src
     assert "ENABLE_CHAOS_MONKEY=true" not in compose_src
 
@@ -235,11 +237,11 @@ def test_ws_ia6_system_wide_embeddings_taxonomy_and_auditor():
     assert 'checkTCP("osi-python-ai-core:8088")' in auditor_src
     assert 'checkTCP("osi-jarvis-voice-server:8089")' in auditor_src
 
-    kw_src = (REPO_ROOT / "SERVER/python_ai_core/learning/knowledge_worker.py").read_text(encoding="utf-8")
+    kw_src = (REPO_ROOT / "04_otak_ai_python/3_fitur_ai_organisms/pembelajaran_mandiri/learning/knowledge_worker.py").read_text(encoding="utf-8")
     assert "with PGConnection() as conn:" in kw_src
     assert "PGConnection().__enter__()" not in kw_src
 
-    pool_src = (REPO_ROOT / "SERVER/shared/db_pool.py").read_text(encoding="utf-8")
+    pool_src = (REPO_ROOT / "04_otak_ai_python/2_penghubung_ai_molecules/shared/db_pool.py").read_text(encoding="utf-8")
     assert "class _PooledConnectionProxy:" in pool_src
 
 
@@ -253,16 +255,16 @@ def test_ws_ia7_level5_sovereign_aiops_enhancements():
     4. RAGEngine Hybrid RRF Golden SOP & Freshness Calibration + Golden SOP Crystallizer in incident_learning.py.
     5. ActionVerifier Pre-Remediation Snapshot, Regression Detection, and Rule #6 T_post >= T_exec freshness check.
     """
-    from SERVER.python_ai_core.cognition.temporal_reasoning_engine import (
+    from cognition.temporal_reasoning_engine import (
         evaluate_metric_severity,
         TemporalReasoningEngine,
     )
-    from SERVER.python_ai_core.cognition.diagnostic_prober import (
+    from cognition.diagnostic_prober import (
         EpisodeDeduplicator,
         ActiveDiagnosticProber,
     )
-    from SERVER.python_ai_core.engines.rag_engine import RAGEngine
-    from SERVER.python_ai_core.verification.action_verifier import ActionVerifier
+    from engines.rag_engine import RAGEngine
+    from verification.action_verifier import ActionVerifier
 
     # 1. Domain-aware metric severity evaluation
     assert evaluate_metric_severity("packet_loss", 5.5) == "CRITICAL"
@@ -278,12 +280,12 @@ def test_ws_ia7_level5_sovereign_aiops_enhancements():
     prober = ActiveDiagnosticProber(db_conn=None, nc=None)
     assert hasattr(prober, "run_pre_triage_probes")
 
-    triage_src = (REPO_ROOT / "SERVER/python_ai_core/supervisor/handlers/incident_triage.py").read_text(encoding="utf-8")
+    triage_src = (REPO_ROOT / "04_otak_ai_python/4_jalur_layanan_templates/supervisor/handlers/triage_preflight.py").read_text(encoding="utf-8")
     assert "EpisodeDeduplicator" in triage_src
     assert "ActiveDiagnosticProber" in triage_src
 
     # 3. CausalDAGEngine 4-tuple dependency handling & auto-discovery
-    dag_src = (REPO_ROOT / "SERVER/python_ai_core/engines/causal_dag_engine.py").read_text(encoding="utf-8")
+    dag_src = (REPO_ROOT / "04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/causal_dag_engine.py").read_text(encoding="utf-8")
     assert "CO_OCCURRING_TOPOLOGY" in dag_src
     assert "for dep_row in dependencies:" in dag_src
 
@@ -302,7 +304,7 @@ def test_ws_ia7_level5_sovereign_aiops_enhancements():
     assert fused[0]["incident_id"] == "SOP-GOLDEN"
     assert fused[0]["is_golden_sop"] is True
 
-    learn_src = (REPO_ROOT / "SERVER/python_ai_core/supervisor/handlers/incident_learning.py").read_text(encoding="utf-8")
+    learn_src = (REPO_ROOT / "04_otak_ai_python/4_jalur_layanan_templates/supervisor/handlers/incident_learning.py").read_text(encoding="utf-8")
     assert "GOLDEN SOP CRYSTALLIZER" in learn_src
     assert "CANONICAL_GOLDEN_SOP" in learn_src
 
@@ -316,7 +318,7 @@ def test_ws_ia7_level5_sovereign_aiops_enhancements():
     assert "regressed from ONLINE to OFFLINE" in reason
 
     # 6. RollbackEngine positional (db_conn, nc) auto-detection & MultiHostCorrelator / AssetContextEngine
-    from SERVER.python_ai_core.verification.rollback_engine import RollbackEngine
+    from verification.rollback_engine import RollbackEngine
 
     class _DummyDB:
         def cursor(self):
@@ -330,11 +332,11 @@ def test_ws_ia7_level5_sovereign_aiops_enhancements():
     assert hasattr(rb.db, "cursor")
     assert hasattr(rb.nc, "publish")
 
-    corr_src = (REPO_ROOT / "SERVER/python_ai_core/cognition/correlation_engine.py").read_text(encoding="utf-8")
+    corr_src = (REPO_ROOT / "04_otak_ai_python/3_fitur_ai_organisms/analisis_akar_masalah_rca/cognition/correlation_engine.py").read_text(encoding="utf-8")
     assert "if len(all_hosts) < self.MIN_HOSTS_THRESHOLD:" in corr_src
     assert "FROM device_dependencies" in corr_src
 
-    ace_src = (REPO_ROOT / "SERVER/python_ai_core/cognition/asset_context_engine.py").read_text(encoding="utf-8")
+    ace_src = (REPO_ROOT / "04_otak_ai_python/3_fitur_ai_organisms/analisis_akar_masalah_rca/cognition/asset_context_engine.py").read_text(encoding="utf-8")
     assert "FROM fleet_devices" in ace_src
 
 
@@ -356,10 +358,10 @@ def test_ws_ia8_distribution_pipeline_and_agent_mesh():
     assert "hardware_info->>'ip'" in ota_src
     assert "fleet_devices WHERE LOWER(pc_name) = LOWER(?) OR LOWER(COALESCE(hostname, '')) = LOWER(?)" in ota_src
 
-    dp_src = (REPO_ROOT / "SERVER/python_ai_core/cognition/diagnostic_prober.py").read_text(encoding="utf-8")
+    dp_src = (REPO_ROOT / "04_otak_ai_python/3_fitur_ai_organisms/analisis_akar_masalah_rca/cognition/diagnostic_prober.py").read_text(encoding="utf-8")
     assert "hardware_info->>'ip'" in dp_src
 
-    ace_src = (REPO_ROOT / "SERVER/python_ai_core/cognition/asset_context_engine.py").read_text(encoding="utf-8")
+    ace_src = (REPO_ROOT / "04_otak_ai_python/3_fitur_ai_organisms/analisis_akar_masalah_rca/cognition/asset_context_engine.py").read_text(encoding="utf-8")
     assert "hardware_info->>'ip'" in ace_src
     assert "hardware_info->>'os'" in ace_src
 
@@ -386,7 +388,7 @@ def test_ws_ia8_distribution_pipeline_and_agent_mesh():
 def test_ws_ia9_frontend_backend_api_and_dashboard_alignment():
     """WS-IA9: Comprehensive API, Dashboard, Frontend & Backend Alignment Audit."""
     # 1. Nginx Exact Match Block (Zero-Trust protection for /api/approval without blocking /api/approval_queue)
-    nginx_src = (REPO_ROOT / "docker/nginx/nginx_ha.conf").read_text(encoding="utf-8")
+    nginx_src = (REPO_ROOT / "05_infrastruktur_dan_database/pengaman_gerbang_nginx/nginx_ha.conf").read_text(encoding="utf-8")
     assert "location = /api/approval" in nginx_src
     assert "location ^~ /api/approval" not in nginx_src
 

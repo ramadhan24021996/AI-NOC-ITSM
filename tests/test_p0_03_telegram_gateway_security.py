@@ -7,7 +7,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from SERVER.integration.telegram.telegram_bot_adapter import JarvisTelegramGateway
+from integration.telegram.telegram_bot_adapter import JarvisTelegramGateway
 
 
 class _FakeHITLResult:

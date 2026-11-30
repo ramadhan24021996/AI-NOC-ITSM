@@ -21,21 +21,25 @@ else
 fi
 
 # 2. Portal ai_config.json
-mkdir -p "${ROOT_DIR}/portal"
-if [ ! -f "${ROOT_DIR}/portal/ai_config.json" ]; then
-    echo "  -> Creating portal/ai_config.json from template..."
-    cp "${ROOT_DIR}/portal/ai_config.example.json" "${ROOT_DIR}/portal/ai_config.json"
+CFG_DIR="${ROOT_DIR}/05_infrastruktur_dan_database/config_ai_dan_portal"
+mkdir -p "${CFG_DIR}"
+if [ ! -f "${CFG_DIR}/ai_config.json" ]; then
+    echo "  -> Creating 05_infrastruktur_dan_database/config_ai_dan_portal/ai_config.json from template..."
+    cp "${CFG_DIR}/ai_config.example.json" "${CFG_DIR}/ai_config.json"
+    chmod 600 "${CFG_DIR}/ai_config.json"
 else
-    echo "  -> portal/ai_config.json already exists (preserving)."
+    echo "  -> ai_config.json already exists (preserving)."
 fi
 
 # 3. Nginx .htpasswd
-mkdir -p "${ROOT_DIR}/docker/nginx"
-if [ ! -f "${ROOT_DIR}/docker/nginx/.htpasswd" ]; then
-    echo "  -> Creating docker/nginx/.htpasswd from template..."
-    cp "${ROOT_DIR}/docker/nginx/.htpasswd.example" "${ROOT_DIR}/docker/nginx/.htpasswd"
+NGINX_DIR="${ROOT_DIR}/05_infrastruktur_dan_database/pengaman_gerbang_nginx"
+mkdir -p "${NGINX_DIR}"
+if [ ! -f "${NGINX_DIR}/.htpasswd" ]; then
+    echo "  -> Creating .htpasswd from template..."
+    cp "${NGINX_DIR}/.htpasswd.example" "${NGINX_DIR}/.htpasswd"
+    chmod 600 "${NGINX_DIR}/.htpasswd"
 else
-    echo "  -> docker/nginx/.htpasswd already exists (preserving)."
+    echo "  -> .htpasswd already exists (preserving)."
 fi
 
 echo "✅ [Bootstrap] Environment files verified successfully."

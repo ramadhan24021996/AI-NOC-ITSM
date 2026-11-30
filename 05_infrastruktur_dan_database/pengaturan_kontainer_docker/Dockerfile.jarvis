@@ -1,0 +1,58 @@
+FROM python:3.11-slim
+
+# ── System deps for JARVIS Voice Server ──────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    libsndfile1 \
+    ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ── Copy consolidated Atomic AI package (`04_otak_ai_python/`) ──────────────
+COPY 04_otak_ai_python/ /app/
+COPY 05_infrastruktur_dan_database/config_ai_dan_portal/ai_config.json /app/ai_config.json
+
+# ── Install Python deps ───────────────────────────────────────────────────────
+RUN pip install --no-cache-dir \
+    google-generativeai \
+    google-genai \
+    openai \
+    anthropic \
+    groq \
+    mistralai \
+    "edge-tts>=7.3.1" \
+    aiofiles \
+    aiohttp \
+    httpx \
+    redis \
+    psycopg2-binary \
+    nats-py \
+    websockets \
+    python-dotenv \
+    networkx \
+    defusedxml \
+    pydantic \
+    pyyaml \
+    scikit-learn \
+    scipy \
+    numpy \
+    fastapi \
+    uvicorn \
+    && pip install --no-cache-dir faster-whisper || echo "[WARN] faster-whisper not installed — STT will use API fallback"
+
+# ── Environment defaults ──────────────────────────────────────────────────────
+ENV JARVIS_VOICE_API_HOST=0.0.0.0
+ENV JARVIS_VOICE_API_PORT=8089
+ENV OSI_AI_ROOT=/app
+ENV PYTHONPATH=/app:/app/1_aturan_dan_validasi_atoms:/app/2_penghubung_ai_molecules:/app/3_fitur_ai_organisms:/app/3_fitur_ai_organisms/pencarian_pengetahuan_rag:/app/3_fitur_ai_organisms/analisis_akar_masalah_rca:/app/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai:/app/3_fitur_ai_organisms/pembelajaran_mandiri:/app/3_fitur_ai_organisms/asisten_suara_jarvis:/app/4_jalur_layanan_templates
+ENV PYTHONUNBUFFERED=1
+
+RUN python3 -c "import os, site; p=os.path.join(site.getsitepackages()[0], 'osi_atomic.pth'); open(p,'w').write(os.environ['PYTHONPATH'].replace(':','\n')+'\n')"
+
+EXPOSE 8089
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8089/jarvis/health', timeout=5)" || exit 1
+
+CMD ["python3", "-u", "-m", "jarvis.api.jarvis_voice_server"]

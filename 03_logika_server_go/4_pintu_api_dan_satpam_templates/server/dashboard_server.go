@@ -200,11 +200,11 @@ func Run() error {
 	r.StaticFS("/ota_binaries", gin.Dir(otaBinariesDir, false))
 	r.StaticFS("/audio", gin.Dir(audioDir, false))
 
-	uploadDir := filepath.Join(baseDir, "portal/uploads")
-	downloadsDir := filepath.Join(filepath.Dir(baseDir), "CLIENT_DISTRIBUSI_GO")
+	uploadDir := filepath.Join(baseDir, "uploads")
+	downloadsDir := filepath.Join(filepath.Dir(baseDir), "02_program_siap_jalan_apps", "paket_siap_sebar_dist")
 	if runtime.GOOS != "windows" {
 		uploadDir = "/app/uploads"
-		downloadsDir = "/app/workspace/CLIENT_DISTRIBUSI_GO"
+		downloadsDir = "/app/workspace/02_program_siap_jalan_apps/paket_siap_sebar_dist"
 	}
 	r.StaticFS("/uploads", gin.Dir(uploadDir, false))
 	r.StaticFS("/downloads", gin.Dir(downloadsDir, false) /* [T-03] no directory listing */)

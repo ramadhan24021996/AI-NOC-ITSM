@@ -18,8 +18,8 @@ class INT01_FullPipelineDTOFlow(unittest.TestCase):
     """INT-01: IncidentQueryContract flows correctly through all domain boundaries."""
 
     def test_query_contract_creation_and_propagation(self):
-        from SERVER.contracts.schemas import IncidentQueryContract, IncidentResponseContract
-        from SERVER.shared.enums import ExecutionTrack
+        from contracts.schemas import IncidentQueryContract, IncidentResponseContract
+        from shared.enums import ExecutionTrack
 
         # Simulate: Integration layer creates query contract
         query = IncidentQueryContract(
@@ -51,10 +51,10 @@ class INT01_FullPipelineDTOFlow(unittest.TestCase):
         self.assertEqual(len(response.citations), 2)
 
     def test_insufficient_evidence_route(self):
-        from SERVER.contracts.schemas import IncidentQueryContract, IncidentResponseContract
-        from SERVER.shared.enums import ExecutionTrack
-        from SERVER.shared.errors import InsufficientEvidenceException
-        from SERVER.shared.constants import INSUFFICIENT_EVIDENCE_THRESHOLD
+        from contracts.schemas import IncidentQueryContract, IncidentResponseContract
+        from shared.enums import ExecutionTrack
+        from shared.errors import InsufficientEvidenceException
+        from shared.constants import INSUFFICIENT_EVIDENCE_THRESHOLD
 
         query = IncidentQueryContract(
             query_id="CID-INT-002",
@@ -79,8 +79,8 @@ class INT02_TelegramAdapterDTOTranslation(unittest.TestCase):
     """INT-02: Telegram message translates into valid IncidentQueryContract."""
 
     def test_telegram_update_parses_to_contract(self):
-        from SERVER.integration.telegram.telegram_bot_adapter import TelegramBotAdapter
-        from SERVER.contracts.schemas import IncidentQueryContract
+        from integration.telegram.telegram_bot_adapter import TelegramBotAdapter
+        from contracts.schemas import IncidentQueryContract
         from typing import Dict, Any
 
         class ConcreteTelegramAdapter(TelegramBotAdapter):
@@ -114,15 +114,15 @@ class INT03_RESTAdapterDTOTranslation(unittest.TestCase):
     """INT-03: REST HTTP POST payload translates into valid IncidentQueryContract."""
 
     def test_rest_handler_translates_payload(self):
-        from SERVER.integration.rest.rest_handler_base import RESTHandlerBase
+        from integration.rest.rest_handler_base import RESTHandlerBase
         from typing import Dict, Any
 
         class ConcreteRESTHandler(RESTHandlerBase):
             def handle_http_post(
                 self, payload: Dict[str, Any], headers: Dict[str, str]
             ) -> Dict[str, Any]:
-                from SERVER.contracts.schemas import IncidentQueryContract
-                from SERVER.shared.enums import ExecutionTrack
+                from contracts.schemas import IncidentQueryContract
+                from shared.enums import ExecutionTrack
                 q = IncidentQueryContract(
                     query_id=payload.get("request_id", "REST-UNKNOWN"),
                     user_id=headers.get("X-User-ID", "anonymous"),
@@ -150,8 +150,8 @@ class INT04_WebhookAlertDTOTranslation(unittest.TestCase):
     """INT-04: Alertmanager webhook translates into IncidentQueryContract."""
 
     def test_alertmanager_webhook_parsed(self):
-        from SERVER.integration.webhook.webhook_receiver import WebhookReceiver
-        from SERVER.contracts.schemas import IncidentQueryContract
+        from integration.webhook.webhook_receiver import WebhookReceiver
+        from contracts.schemas import IncidentQueryContract
         from typing import Dict, Any
 
         class AlertmanagerReceiver(WebhookReceiver):
@@ -189,8 +189,8 @@ class INT05_OrchestratorQueueIntegration(unittest.TestCase):
     """INT-05: TaskQueue integration with RetryManager — simulates orchestrator dispatch loop."""
 
     def test_enqueue_dispatch_retry_full_cycle(self):
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
-        from SERVER.orchestrator.retry.retry_manager import RetryManager
+        from orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.retry.retry_manager import RetryManager
 
         queue = TaskQueue(max_size=100)
         retry_mgr = RetryManager(max_retries=2, backoff_factor=1.0)

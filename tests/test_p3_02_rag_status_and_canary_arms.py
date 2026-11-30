@@ -4,17 +4,27 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-AI_CORE = os.path.join(ROOT, "SERVER", "python_ai_core")
-if AI_CORE not in sys.path:
-    sys.path.insert(0, AI_CORE)
+AI_CORE = os.path.join(ROOT, "04_otak_ai_python")
+for sub in ("", "2_penghubung_ai_molecules", "3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai"):
+    p = os.path.join(AI_CORE, sub) if sub else AI_CORE
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
-from SERVER.python_ai_core.governance.sop_canary_deployment import SOPCanaryDeploymentEngine
+from governance.sop_canary_deployment import SOPCanaryDeploymentEngine
 
 
 def test_p32_rag_engine_excludes_deprecated_archived_rejected_in_all_paths():
-    rag_path = os.path.join(ROOT, "SERVER", "python_ai_core", "engines", "rag_engine.py")
-    with open(rag_path, "r", encoding="utf-8") as f:
-        src = f.read()
+    import glob
+    engines_dir = os.path.join(
+        AI_CORE,
+        "3_fitur_ai_organisms",
+        "pengawas_aturan_dan_hakim_ai",
+        "engines",
+    )
+    src = ""
+    for path in sorted(glob.glob(os.path.join(engines_dir, "rag_*.py"))):
+        with open(path, "r", encoding="utf-8") as f:
+            src += f.read() + "\n"
 
     # All 3 SQL retrieval paths (pgvector, BM25 FTS, ILIKE fallback) must exclude DEPRECATED, ARCHIVED, REJECTED
     assert src.count("COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')") >= 3

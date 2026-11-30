@@ -16,7 +16,7 @@ import (
 
 // GetUpdateManifest serves the update manifest for fleet agents.
 func (h *Handler) GetUpdateManifest(c *gin.Context) {
-	manifestPath := "./portal/ota_binaries/manifest.json"
+	manifestPath := "./02_program_siap_jalan_apps/paket_siap_sebar_dist/manifest.json"
 	if fileBytes, err := os.ReadFile(manifestPath); err == nil {
 		var manifest map[string]interface{}
 		if json.Unmarshal(fileBytes, &manifest) == nil {
@@ -57,13 +57,8 @@ func (h *Handler) DownloadOTABinary(c *gin.Context) {
 		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/agen_linux_endpoint", "linux_agent"),
 		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", "osi_linux_agent"),
 		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", "linux_agent"),
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
-		filepath.Join(h.baseDir, "portal/ota_binaries", filename),
 		filepath.Join("/app/workspace/02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
-		filepath.Join("/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
 		filepath.Join(".", relPath),
-		filepath.Join("portal/ota_binaries", filename),
-		filepath.Join("../portal/ota_binaries", filename),
 		filepath.Join("/app", relPath),
 	}
 
@@ -138,13 +133,8 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 	candidates := []string{
 		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
 		filepath.Join(h.baseDir, "02_program_siap_jalan_apps/paket_siap_sebar_dist", "linux_agent"),
-		filepath.Join(h.baseDir, "CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
-		filepath.Join(h.baseDir, "portal/ota_binaries", filename),
 		filepath.Join("/app/workspace/02_program_siap_jalan_apps/paket_siap_sebar_dist", filename),
-		filepath.Join("/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI", filename),
 		filepath.Join(".", relPath),
-		filepath.Join("portal/ota_binaries", filename),
-		filepath.Join("../portal/ota_binaries", filename),
 		filepath.Join("/app", relPath),
 	}
 

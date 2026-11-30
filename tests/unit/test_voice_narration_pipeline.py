@@ -29,7 +29,7 @@ class TestSpokenTextNormalizer(unittest.TestCase):
     """Unit tests untuk SpokenTextNormalizer — transformasi LLM output → spoken text."""
 
     def setUp(self):
-        from SERVER.jarvis.voice.spoken_text_normalizer import SpokenTextNormalizer
+        from jarvis.voice.spoken_text_normalizer import SpokenTextNormalizer
         self.normalizer = SpokenTextNormalizer()
 
     # -- Markdown stripping ---------------------------------------------------
@@ -213,7 +213,7 @@ class TestSSMLBuilder(unittest.TestCase):
     """Unit tests untuk SSMLBuilder — output SSML wellformed."""
 
     def setUp(self):
-        from SERVER.jarvis.voice.ssml_builder import SSMLBuilder
+        from jarvis.voice.ssml_builder import SSMLBuilder
         self.builder = SSMLBuilder()
 
     def _is_valid_ssml(self, ssml: str) -> bool:
@@ -308,7 +308,7 @@ class TestPersonaVoiceConfig(unittest.TestCase):
     """Unit tests untuk persona_voice_config — registry suara per persona."""
 
     def setUp(self):
-        from SERVER.jarvis.voice.persona_voice_config import (
+        from jarvis.voice.persona_voice_config import (
             PERSONA_VOICE_REGISTRY,
             get_voice_profile,
             get_voice_name,
@@ -386,7 +386,7 @@ class TestPersonaVoiceConfig(unittest.TestCase):
         self.assertGreaterEqual(len(personas), 4)
 
     def test_get_voice_profile_returns_profile_object(self):
-        from SERVER.jarvis.voice.persona_voice_config import PersonaVoiceProfile
+        from jarvis.voice.persona_voice_config import PersonaVoiceProfile
         profile = self.get_voice_profile("noc_engineer")
         self.assertIsInstance(profile, PersonaVoiceProfile)
 
@@ -404,8 +404,8 @@ class TestNarrativePipeline(unittest.TestCase):
     """Integration test: full normalize → SSML pipeline."""
 
     def setUp(self):
-        from SERVER.jarvis.voice.spoken_text_normalizer import SpokenTextNormalizer
-        from SERVER.jarvis.voice.ssml_builder import SSMLBuilder
+        from jarvis.voice.spoken_text_normalizer import SpokenTextNormalizer
+        from jarvis.voice.ssml_builder import SSMLBuilder
         self.normalizer = SpokenTextNormalizer()
         self.builder = SSMLBuilder()
 

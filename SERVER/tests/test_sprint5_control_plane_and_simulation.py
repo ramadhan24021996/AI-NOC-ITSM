@@ -19,7 +19,7 @@ if PROJECT_ROOT not in sys.path:
 
 class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
     def test_control_plane_imports(self):
-        from SERVER.control_plane import (
+        from control_plane import (
             FeatureFlagsManager, FeatureFlag, EmergencyManager, CanaryRolloutManager,
             ChaosEngineeringSimulator, ContinuousLearningPipeline
         )
@@ -27,7 +27,7 @@ class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
         self.assertTrue(issubclass(ChaosEngineeringSimulator, object))
 
     def test_feature_flags_dynamic_toggle(self):
-        from SERVER.control_plane import FeatureFlagsManager, FeatureFlag
+        from control_plane import FeatureFlagsManager, FeatureFlag
         ff = FeatureFlagsManager()
         self.assertTrue(ff.is_enabled(FeatureFlag.DIGITAL_TWIN))
         self.assertFalse(ff.is_enabled(FeatureFlag.CHAOS_ENGINEERING))
@@ -40,7 +40,7 @@ class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
         self.assertIn("auto_remediation", all_flags)
 
     def test_emergency_kill_switch(self):
-        from SERVER.control_plane import EmergencyManager
+        from control_plane import EmergencyManager
         em = EmergencyManager()
         self.assertFalse(em.is_emergency_active)
 
@@ -52,7 +52,7 @@ class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
         self.assertFalse(em.is_emergency_active)
 
     def test_declarative_playbook_schema_loader(self):
-        from SERVER.workflow_registry import DeclarativePlaybook, PlaybookStep, PlaybookLoader
+        from workflow_registry import DeclarativePlaybook, PlaybookStep, PlaybookLoader
         loader = PlaybookLoader()
 
         playbook = DeclarativePlaybook(
@@ -72,7 +72,7 @@ class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
         self.assertTrue(retrieved.steps[1].requires_approval)
 
     def test_digital_twin_safe_simulation_dry_run_only(self):
-        from SERVER.enterprise import DigitalTwinSimulator
+        from enterprise import DigitalTwinSimulator
         sim = DigitalTwinSimulator()
         res = sim.simulate_dry_run("auth_service", "RestartService")
 
@@ -82,7 +82,7 @@ class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
         self.assertEqual(res.blast_radius.estimated_impact_level, "critical")
 
     def test_chaos_engineering_blocked_in_production(self):
-        from SERVER.control_plane import (
+        from control_plane import (
             ChaosEngineeringSimulator, ChaosFaultSpec, ProductionEnvironmentException
         )
         sim_prod = ChaosEngineeringSimulator(current_env="production")
@@ -97,7 +97,7 @@ class TestSprint5ControlPlaneAndSimulation(unittest.TestCase):
         self.assertEqual(result["status"], "injected")
 
     def test_continuous_learning_candidate_eval_and_approval_gate(self):
-        from SERVER.control_plane import ContinuousLearningPipeline
+        from control_plane import ContinuousLearningPipeline
         pipeline = ContinuousLearningPipeline()
 
         # 1. Train candidate model

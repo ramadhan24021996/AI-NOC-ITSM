@@ -16,14 +16,14 @@ import os
 import shutil
 import tempfile
 import unittest
-from SERVER.orchestrator.closed_loop.closed_loop_review import ClosedLoopReviewEngine
-from SERVER.orchestrator.closed_loop.review_audit_trail import ReviewAuditTrailTracker
-from SERVER.orchestrator.closed_loop.jarvis_technical_questions import JarvisTechnicalQuestionGenerator
-from SERVER.orchestrator.closed_loop.ai_noc_scorecard import AINOCScorecardEngine
-from SERVER.orchestrator.closed_loop.recommendation_diff_engine import RecommendationDiffEngine
-from SERVER.orchestrator.closed_loop.human_learning_feedback import HumanLearningFeedbackEngine
-from SERVER.memory.staging_manager import MemoryStagingManager
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from orchestrator.closed_loop.closed_loop_review import ClosedLoopReviewEngine
+from orchestrator.closed_loop.review_audit_trail import ReviewAuditTrailTracker
+from orchestrator.closed_loop.jarvis_technical_questions import JarvisTechnicalQuestionGenerator
+from orchestrator.closed_loop.ai_noc_scorecard import AINOCScorecardEngine
+from orchestrator.closed_loop.recommendation_diff_engine import RecommendationDiffEngine
+from orchestrator.closed_loop.human_learning_feedback import HumanLearningFeedbackEngine
+from memory.staging_manager import MemoryStagingManager
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestClosedLoopReviewSuite(unittest.TestCase):

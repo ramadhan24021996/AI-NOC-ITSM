@@ -12,12 +12,12 @@ dan integrasi end-to-end dengan NOCExecutionCoordinator.
 """
 import unittest
 import asyncio
-from SERVER.contracts.schemas import IncidentQueryContract
-from SERVER.orchestrator.conversation.conversation_manager import ConversationManager
-from SERVER.orchestrator.context.context_builder import ContextBuilder
-from SERVER.orchestrator.context.context_analyzer import ContextAnalyzer
-from SERVER.orchestrator.conversation.conversation_planner import ConversationPlanner, DialogueStrategy
-from SERVER.orchestrator.coordinator.noc_execution_coordinator import NOCExecutionCoordinator
+from contracts.schemas import IncidentQueryContract
+from orchestrator.conversation.conversation_manager import ConversationManager
+from orchestrator.context.context_builder import ContextBuilder
+from orchestrator.context.context_analyzer import ContextAnalyzer
+from orchestrator.conversation.conversation_planner import ConversationPlanner, DialogueStrategy
+from orchestrator.coordinator.noc_execution_coordinator import NOCExecutionCoordinator
 
 
 class TestConversationManager(unittest.TestCase):

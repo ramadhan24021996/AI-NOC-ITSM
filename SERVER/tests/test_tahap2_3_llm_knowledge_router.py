@@ -26,10 +26,10 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 1: Import dari dispatcher layer ──────────────────────────────────
     def test_dispatcher_imports(self):
         """Semua komponen Tahap 2.3 dapat diimpor dari SERVER.orchestrator.dispatcher."""
-        from SERVER.orchestrator.dispatcher.llm_dispatcher import LLMDispatcher
-        from SERVER.orchestrator.dispatcher.rag_dispatcher import RAGDispatcher
-        from SERVER.orchestrator.dispatcher.embedding_dispatcher import EmbeddingDispatcher
-        from SERVER.orchestrator.dispatcher.provider_selector import ProviderSelector, ProviderTier
+        from orchestrator.dispatcher.llm_dispatcher import LLMDispatcher
+        from orchestrator.dispatcher.rag_dispatcher import RAGDispatcher
+        from orchestrator.dispatcher.embedding_dispatcher import EmbeddingDispatcher
+        from orchestrator.dispatcher.provider_selector import ProviderSelector, ProviderTier
 
         self.assertTrue(callable(LLMDispatcher))
         self.assertTrue(callable(RAGDispatcher))
@@ -39,7 +39,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 2: ProviderSelector — Tier mapping benar ─────────────────────────
     def test_provider_selector_tier_mapping(self):
         """ProviderSelector memetakan severity score ke tier yang benar."""
-        from SERVER.orchestrator.dispatcher.provider_selector import ProviderSelector, ProviderTier
+        from orchestrator.dispatcher.provider_selector import ProviderSelector, ProviderTier
         sel = ProviderSelector()
 
         self.assertEqual(sel.score_to_tier(95), ProviderTier.CRITICAL)
@@ -52,7 +52,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 3: ProviderSelector — Primary provider dipilih jika tersedia ─────
     def test_provider_selector_selects_primary(self):
         """ProviderSelector memilih primary provider jika tersedia."""
-        from SERVER.orchestrator.dispatcher.provider_selector import ProviderSelector
+        from orchestrator.dispatcher.provider_selector import ProviderSelector
         sel = ProviderSelector()
 
         # CRITICAL tier → primary: deepseek
@@ -66,7 +66,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 4: ProviderSelector — Fallback jika primary tidak tersedia ───────
     def test_provider_selector_fallback_chain(self):
         """ProviderSelector jatuh ke fallback jika primary tidak tersedia."""
-        from SERVER.orchestrator.dispatcher.provider_selector import ProviderSelector
+        from orchestrator.dispatcher.provider_selector import ProviderSelector
         sel = ProviderSelector()
 
         # CRITICAL tier, deepseek tidak tersedia → fallback ke gemini
@@ -77,7 +77,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 5: ProviderSelector — Rule engine fallback jika semua offline ────
     def test_provider_selector_all_offline_rule_engine(self):
         """ProviderSelector jatuh ke rule_engine jika semua provider offline."""
-        from SERVER.orchestrator.dispatcher.provider_selector import ProviderSelector
+        from orchestrator.dispatcher.provider_selector import ProviderSelector
         sel = ProviderSelector()
 
         result = sel.select(severity_score=70, available_providers=[])
@@ -86,7 +86,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 6: ProviderSelector — describe_routing_table format benar ────────
     def test_provider_selector_routing_table_structure(self):
         """Routing table memiliki struktur yang benar untuk semua tier."""
-        from SERVER.orchestrator.dispatcher.provider_selector import ProviderSelector
+        from orchestrator.dispatcher.provider_selector import ProviderSelector
         sel = ProviderSelector()
 
         table = sel.describe_routing_table()
@@ -100,7 +100,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 7: EmbeddingDispatcher — local embedding adalah list float[768] ──
     def test_embedding_dispatcher_local_fallback(self):
         """EmbeddingDispatcher.embed() menghasilkan vector deterministik panjang 768."""
-        from SERVER.orchestrator.dispatcher.embedding_dispatcher import EmbeddingDispatcher
+        from orchestrator.dispatcher.embedding_dispatcher import EmbeddingDispatcher
         disp = EmbeddingDispatcher()
 
         text = "CPU spike 98% pada PEKALONGAN-PC-01 selama 15 menit."
@@ -117,7 +117,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 8: EmbeddingDispatcher — lazy initialization (engine None awalnya)
     def test_embedding_dispatcher_lazy_init(self):
         """EmbeddingDispatcher tidak memuat engine sebelum dipanggil."""
-        from SERVER.orchestrator.dispatcher.embedding_dispatcher import EmbeddingDispatcher
+        from orchestrator.dispatcher.embedding_dispatcher import EmbeddingDispatcher
         disp = EmbeddingDispatcher()
         # _engine harus None sebelum dipanggil
         self.assertIsNone(disp._engine)
@@ -128,7 +128,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 9: LLMDispatcher — lazy initialization (router None awalnya) ─────
     def test_llm_dispatcher_lazy_init(self):
         """LLMDispatcher tidak memuat LLMRouter sebelum dipanggil."""
-        from SERVER.orchestrator.dispatcher.llm_dispatcher import LLMDispatcher
+        from orchestrator.dispatcher.llm_dispatcher import LLMDispatcher
         disp = LLMDispatcher()
         # _router harus None sebelum dipanggil
         self.assertIsNone(disp._router)
@@ -136,7 +136,7 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
     # ── Test 10: RAGDispatcher — lazy initialization (engine None awalnya) ────
     def test_rag_dispatcher_lazy_init(self):
         """RAGDispatcher tidak memuat RAGEngine sebelum dipanggil."""
-        from SERVER.orchestrator.dispatcher.rag_dispatcher import RAGDispatcher
+        from orchestrator.dispatcher.rag_dispatcher import RAGDispatcher
         disp = RAGDispatcher()
         self.assertIsNone(disp._engine)
 
@@ -147,7 +147,9 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
         Seluruh akses AI harus melalui SERVER/orchestrator/dispatcher.
         """
         import ast
-        jarvis_root = os.path.join(PROJECT_ROOT, "SERVER", "jarvis")
+        jarvis_root = os.path.join(
+            PROJECT_ROOT, "04_otak_ai_python", "3_fitur_ai_organisms", "asisten_suara_jarvis", "jarvis"
+        )
         violations = []
         for root, _, files in os.walk(jarvis_root):
             for f in files:
@@ -180,8 +182,9 @@ class TestTahap23LLMKnowledgeRouter(unittest.TestCase):
         import importlib
         import sys
 
-        # Sementara tambahkan path python_ai_core ke sys.path untuk test ini
-        core_root = os.path.join(PROJECT_ROOT, "SERVER", "python_ai_core")
+        core_root = os.path.join(
+            PROJECT_ROOT, "04_otak_ai_python", "3_fitur_ai_organisms", "pengawas_aturan_dan_hakim_ai"
+        )
         if core_root not in sys.path:
             sys.path.insert(0, core_root)
         engines_root = os.path.join(core_root, "engines")

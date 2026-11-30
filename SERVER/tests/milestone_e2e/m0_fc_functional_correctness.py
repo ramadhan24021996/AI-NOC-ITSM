@@ -21,23 +21,23 @@ class FC01_EvidenceGuardrail(unittest.TestCase):
     """FC-01: Insufficient Evidence threshold enforced."""
 
     def test_evidence_score_sufficient_above_threshold(self):
-        from SERVER.shared.models import EvidenceScoreDTO
-        from SERVER.shared.constants import INSUFFICIENT_EVIDENCE_THRESHOLD
+        from shared.models import EvidenceScoreDTO
+        from shared.constants import INSUFFICIENT_EVIDENCE_THRESHOLD
         score = EvidenceScoreDTO(0.85, 0.80, 0.90, 1.0, 0.95,
                                  composite_score=0.875)
         self.assertGreater(score.composite_score, INSUFFICIENT_EVIDENCE_THRESHOLD)
         self.assertTrue(score.is_sufficient)
 
     def test_evidence_score_insufficient_below_threshold(self):
-        from SERVER.shared.models import EvidenceScoreDTO
-        from SERVER.shared.constants import INSUFFICIENT_EVIDENCE_THRESHOLD
+        from shared.models import EvidenceScoreDTO
+        from shared.constants import INSUFFICIENT_EVIDENCE_THRESHOLD
         score = EvidenceScoreDTO(0.4, 0.3, 0.5, 0.6, 0.5,
                                  composite_score=0.42)
         self.assertLess(score.composite_score, INSUFFICIENT_EVIDENCE_THRESHOLD)
         self.assertFalse(score.is_sufficient)
 
     def test_insufficient_evidence_exception_raised(self):
-        from SERVER.shared.errors import InsufficientEvidenceException
+        from shared.errors import InsufficientEvidenceException
         with self.assertRaises(InsufficientEvidenceException):
             raise InsufficientEvidenceException(
                 "Evidence score 0.42 below threshold 0.70"
@@ -48,7 +48,7 @@ class FC02_ContractIntegrity(unittest.TestCase):
     """FC-02: DTO Contracts are valid and carry required fields."""
 
     def test_incident_query_contract_fields(self):
-        from SERVER.contracts.schemas import IncidentQueryContract
+        from contracts.schemas import IncidentQueryContract
         q = IncidentQueryContract(
             query_id="QRY-001",
             user_id="USR-42",
@@ -62,8 +62,8 @@ class FC02_ContractIntegrity(unittest.TestCase):
         self.assertIn("cpu", q.telemetry_context)
 
     def test_incident_response_contract_fields(self):
-        from SERVER.contracts.schemas import IncidentResponseContract
-        from SERVER.shared.enums import ExecutionTrack
+        from contracts.schemas import IncidentResponseContract
+        from shared.enums import ExecutionTrack
         r = IncidentResponseContract(
             query_id="QRY-001",
             execution_track=ExecutionTrack.STANDARD_TRACK,
@@ -80,7 +80,7 @@ class FC03_ImmutableEventChain(unittest.TestCase):
     """FC-03: Event sourcing hash chain is deterministic and tamper-detectable."""
 
     def test_hash_is_deterministic(self):
-        from SERVER.enterprise.event_sourcing.event_store import ImmutableEventEntry
+        from enterprise.event_sourcing.event_store import ImmutableEventEntry
         entry = ImmutableEventEntry(
             event_id="EVT-001",
             event_type="IncidentResolved",
@@ -96,7 +96,7 @@ class FC03_ImmutableEventChain(unittest.TestCase):
         self.assertEqual(len(h1), 64)
 
     def test_tampered_payload_changes_hash(self):
-        from SERVER.enterprise.event_sourcing.event_store import ImmutableEventEntry
+        from enterprise.event_sourcing.event_store import ImmutableEventEntry
         base = dict(event_id="E1", event_type="T", aggregate_id="A",
                     actor_id="u", timestamp="2026-01-01T00:00:00+00:00",
                     previous_hash="GENESIS")
@@ -109,7 +109,7 @@ class FC04_RepositoryIsolation(unittest.TestCase):
     """FC-04: Audit repo delete is permanently blocked."""
 
     def test_audit_delete_raises_permission_error(self):
-        from SERVER.repositories.audit_repository import AuditRepository
+        from repositories.audit_repository import AuditRepository
 
         class StubAudit(AuditRepository):
             def get_by_id(self, entity_id: str): return None
@@ -127,8 +127,8 @@ class FC05_SecretProviderIsolation(unittest.TestCase):
     """FC-05: Credentials MUST be resolved via SecretProvider, never os.environ directly."""
 
     def test_credential_manager_uses_provider_not_env(self):
-        from SERVER.security.vault.secret_provider import SecretProvider
-        from SERVER.security.credentials.credential_manager import CredentialManager
+        from security.vault.secret_provider import SecretProvider
+        from security.credentials.credential_manager import CredentialManager
         from typing import Optional
 
         # Provider returns controlled value, not whatever is in real env
@@ -148,7 +148,7 @@ class FC06_UnitOfWorkTransactionBoundary(unittest.TestCase):
     """FC-06: Unit of Work commits on success, rolls back on exception."""
 
     def test_commit_called_on_success(self):
-        from SERVER.repositories.unit_of_work import UnitOfWork
+        from repositories.unit_of_work import UnitOfWork
         log = []
 
         class ConcreteUoW(UnitOfWork):
@@ -160,7 +160,7 @@ class FC06_UnitOfWorkTransactionBoundary(unittest.TestCase):
         self.assertEqual(log, ["commit"])
 
     def test_rollback_called_on_exception(self):
-        from SERVER.repositories.unit_of_work import UnitOfWork
+        from repositories.unit_of_work import UnitOfWork
         log = []
 
         class ConcreteUoW(UnitOfWork):

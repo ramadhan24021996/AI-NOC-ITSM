@@ -8,7 +8,7 @@ Verifies:
 """
 import unittest
 from unittest.mock import patch
-from SERVER.jarvis.remote.browser_control_bridge import JarvisBrowserControlBridge
+from jarvis.remote.browser_control_bridge import JarvisBrowserControlBridge
 
 
 class TestJarvisBrowserControlBridge(unittest.TestCase):

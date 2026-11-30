@@ -19,7 +19,7 @@ class REC01_TransactionRollbackRecovery(unittest.TestCase):
     """REC-01: Unit of Work guarantees rollback on exception — no partial state."""
 
     def test_rollback_on_exception_leaves_no_side_effects(self):
-        from SERVER.repositories.unit_of_work import UnitOfWork
+        from repositories.unit_of_work import UnitOfWork
         committed_items = []
 
         class InMemoryUoW(UnitOfWork):
@@ -53,7 +53,7 @@ class REC01_TransactionRollbackRecovery(unittest.TestCase):
         self.assertEqual(uow._staged, [], "Staged items not cleared after rollback")
 
     def test_commit_persists_on_success(self):
-        from SERVER.repositories.unit_of_work import UnitOfWork
+        from repositories.unit_of_work import UnitOfWork
         store = []
 
         class InMemoryUoW(UnitOfWork):
@@ -70,7 +70,7 @@ class REC02_RetryExhaustionControlledFail(unittest.TestCase):
     """REC-02: After max retries, system raises controlled exception — no silent failure."""
 
     def test_retry_exhaustion_raises_original_exception(self):
-        from SERVER.orchestrator.retry.retry_manager import RetryManager
+        from orchestrator.retry.retry_manager import RetryManager
         mgr = RetryManager(max_retries=3, backoff_factor=1.0)
         calls = [0]
 
@@ -85,7 +85,7 @@ class REC02_RetryExhaustionControlledFail(unittest.TestCase):
         self.assertIn("PostgreSQL down", str(ctx.exception))
 
     def test_llm_timeout_retried_then_raised(self):
-        from SERVER.orchestrator.retry.retry_manager import RetryManager
+        from orchestrator.retry.retry_manager import RetryManager
         mgr = RetryManager(max_retries=2, backoff_factor=1.0)
 
         with self.assertRaises(TimeoutError):
@@ -99,7 +99,7 @@ class REC03_DeadLetterQueueSimulation(unittest.TestCase):
     """REC-03: When main queue is full, tasks overflow to DLQ — no data loss."""
 
     def test_overflow_tasks_captured_in_dlq(self):
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.queue.task_queue import TaskQueue
 
         main_queue = TaskQueue(max_size=3)
         dlq = TaskQueue(max_size=1000)  # Dead-letter queue
@@ -128,7 +128,7 @@ class REC04_EventChainIntegrityVerification(unittest.TestCase):
     """REC-04: Event chain SHA-256 integrity verifiable — tamper detection works."""
 
     def _build_chain(self, n: int) -> list:
-        from SERVER.enterprise.event_sourcing.event_store import ImmutableEventEntry
+        from enterprise.event_sourcing.event_store import ImmutableEventEntry
         chain = []
         prev_hash = "GENESIS"
         for i in range(n):
@@ -171,7 +171,7 @@ class REC05_StateRecoveryFromEventStore(unittest.TestCase):
     """REC-05: System state can be rebuilt by replaying events from event store."""
 
     def test_state_reconstruction_from_event_replay(self):
-        from SERVER.enterprise.event_sourcing.event_store import ImmutableEventEntry
+        from enterprise.event_sourcing.event_store import ImmutableEventEntry
 
         # Simulate: incident state machine events in store
         from typing import Any
@@ -202,7 +202,7 @@ class REC06_LifecycleRestartRecovery(unittest.TestCase):
     """REC-06: Lifecycle manager can be safely stopped and restarted."""
 
     def test_lifecycle_stop_and_restart_is_idempotent(self):
-        from SERVER.ai_kernel.lifecycle.lifecycle_manager import LifecycleManager
+        from ai_kernel.lifecycle.lifecycle_manager import LifecycleManager
         lm = LifecycleManager()
         events = []
 

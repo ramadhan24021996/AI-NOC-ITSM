@@ -8,17 +8,17 @@ Tests:
  - ConversationOpeningEngine
 """
 import unittest
-from SERVER.jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
-from SERVER.jarvis.voice.stt_provider import FasterWhisperSTTProvider
-from SERVER.jarvis.voice.tts_provider import KokoroTTSProvider, EdgeTTSProvider
-from SERVER.jarvis.voice.stt_service import STTService
-from SERVER.jarvis.voice.tts_service import TTSService
-from SERVER.jarvis.voice.wake_word_detector import (
+from jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
+from jarvis.voice.stt_provider import FasterWhisperSTTProvider
+from jarvis.voice.tts_provider import KokoroTTSProvider, EdgeTTSProvider
+from jarvis.voice.stt_service import STTService
+from jarvis.voice.tts_service import TTSService
+from jarvis.voice.wake_word_detector import (
     WakeWordDetector,
     OpenWakeWordEngine,
     PorcupineWakeWordEngine,
 )
-from SERVER.jarvis.conversation.opening_engine import ConversationOpeningEngine
+from jarvis.conversation.opening_engine import ConversationOpeningEngine
 
 
 class TestJarvisVoiceEngine(unittest.TestCase):
@@ -103,7 +103,7 @@ class TestJarvisVoiceEngine(unittest.TestCase):
         self.assertIn("Seluruh layanan beroperasi secara optimal", opening_exec)
 
     def test_bilingual_slang_intent_routing(self):
-        from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
+        from jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
         router = JarvisCommandIntentRouter()
 
         # Mixed Indonesian-English NOC Slang Query
@@ -118,7 +118,7 @@ class TestJarvisVoiceEngine(unittest.TestCase):
         self.assertEqual(res2.target_site, "Jakarta")
 
     def test_adaptive_ssml_severity_prosody(self):
-        from SERVER.jarvis.voice.ssml_builder import SSMLBuilder
+        from jarvis.voice.ssml_builder import SSMLBuilder
         builder = SSMLBuilder()
 
         # CRITICAL severity should apply elevated tempo & strong emphasis

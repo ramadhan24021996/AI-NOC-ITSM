@@ -5,9 +5,9 @@ Path: tests/unit/test_visual_postmortem_engine.py
 
 import os
 import unittest
-from SERVER.python_ai_core.governance.visual_postmortem_engine import VisualPostmortemEngine
-from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
-from SERVER.jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
+from governance.visual_postmortem_engine import VisualPostmortemEngine
+from jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
+from jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
 
 
 class DummyActionContext:

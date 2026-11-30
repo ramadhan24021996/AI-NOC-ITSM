@@ -16,12 +16,12 @@ import (
 
 // aiFileWhitelist maps allowed file names to their primary workspace paths.
 var aiFileWhitelist = map[string]string{
-	"ai_supervisor.py":          "/app/workspace/SERVER/python_ai_core/ai_supervisor.py",
-	"rag_engine.py":             "/app/workspace/SERVER/python_ai_core/engines/rag_engine.py",
-	"local_knowledge_base.json": "/app/workspace/SERVER/python_ai_core/local_knowledge_base.json",
-	"critic_engine.py":          "/app/workspace/SERVER/python_ai_core/engines/critic_engine.py",
-	"llm_router.py":             "/app/workspace/SERVER/python_ai_core/engines/llm_router.py",
-	"policy_engine.py":          "/app/workspace/SERVER/python_ai_core/engines/policy_engine.py",
+	"ai_supervisor.py":          "/app/workspace/04_otak_ai_python/4_jalur_layanan_templates/ai_supervisor.py",
+	"rag_engine.py":             "/app/workspace/04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/rag_engine.py",
+	"local_knowledge_base.json": "/app/local_knowledge_base.json",
+	"critic_engine.py":          "/app/workspace/04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/critic_engine.py",
+	"llm_router.py":             "/app/workspace/04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/llm_router.py",
+	"policy_engine.py":          "/app/workspace/04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/policy_engine.py",
 	"ai_config.json":            "/app/ai_config.json",
 	"remote_settings.json":      "/app/remote_settings.json",
 }
@@ -34,13 +34,16 @@ func resolveAIFilePath(name string) (string, bool) {
 	}
 	candidates := []string{
 		primary,
-		"/app/workspace/SERVER/python_ai_core/engines/" + name,
-		"/app/workspace/SERVER/python_ai_core/" + name,
+		"/app/workspace/04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/" + name,
+		"/app/workspace/04_otak_ai_python/4_jalur_layanan_templates/" + name,
 		"/app/" + name,
 		"./" + name,
-		"../SERVER/python_ai_core/engines/" + name,
-		"../SERVER/python_ai_core/" + name,
-		"../data/" + name,
+		"04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/" + name,
+		"04_otak_ai_python/4_jalur_layanan_templates/" + name,
+		"05_infrastruktur_dan_database/config_ai_dan_portal/" + name,
+		"../04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/" + name,
+		"../04_otak_ai_python/4_jalur_layanan_templates/" + name,
+		"../05_infrastruktur_dan_database/config_ai_dan_portal/" + name,
 	}
 	for _, p := range candidates {
 		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 {

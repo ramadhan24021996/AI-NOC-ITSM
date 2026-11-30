@@ -19,13 +19,13 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from SERVER.contracts.schemas import StructuredActionContext
-from SERVER.jarvis.api.jarvis_voice_server import ThreadedJarvisHTTPServer
-from SERVER.jarvis.runtime.intent_action_handler import IntentActionHandlerMixin
-from SERVER.jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
-from SERVER.jarvis.voice.stt_provider import _wrap_pcm16_in_wav
-from SERVER.jarvis.voice.tts_provider import EdgeTTSProvider
-from SERVER.jarvis.workflow.workflow_governance_control_plane import (
+from contracts.schemas import StructuredActionContext
+from jarvis.api.jarvis_voice_server import ThreadedJarvisHTTPServer
+from jarvis.runtime.intent_action_handler import IntentActionHandlerMixin
+from jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
+from jarvis.voice.stt_provider import _wrap_pcm16_in_wav
+from jarvis.voice.tts_provider import EdgeTTSProvider
+from jarvis.workflow.workflow_governance_control_plane import (
     get_workflow_governance_control_plane_v38,
 )
 
@@ -205,7 +205,7 @@ def test_ws_j7_edgetts_circuit_breaker_fast_fallback():
 
 def test_ws_j8_duplex_barge_in_keeps_interrupt_event_armed_and_enforces_rbac():
     """WS-J8: Full-Duplex session barge-in must keep interrupt_event set for active worker and forward RBAC role."""
-    from SERVER.jarvis.voice.duplex_session import JarvisVoiceDuplexSession
+    from jarvis.voice.duplex_session import JarvisVoiceDuplexSession
 
     sess = JarvisVoiceDuplexSession("ws_test_1", operator_user="guest_user", operator_role="viewer")
     sess.state = "SPEAKING"
@@ -231,8 +231,8 @@ def test_ws_j8_duplex_barge_in_keeps_interrupt_event_armed_and_enforces_rbac():
 
 def test_ws_j9_zero_llm_telemetry_fast_track_and_proactive_governance():
     """WS-J9: Zero-LLM telemetry fast-track executes in <50ms and ProactiveAnnouncer enforces K-07 & Rule #6."""
-    from SERVER.jarvis.agentic.agentic_dispatcher import AgenticDispatcher
-    from SERVER.jarvis.proactive.jarvis_proactive_announcer import LLMDynamicNarrator, ProactiveEvent, NarrativeContextMemory
+    from jarvis.agentic.agentic_dispatcher import AgenticDispatcher
+    from jarvis.proactive.jarvis_proactive_announcer import LLMDynamicNarrator, ProactiveEvent, NarrativeContextMemory
 
     class DummyFastTrackRuntime:
         def __init__(self):

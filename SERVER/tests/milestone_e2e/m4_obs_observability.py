@@ -16,7 +16,7 @@ class OBS01_DecisionTraceStructure(unittest.TestCase):
     """OBS-01: DecisionTraceEntryDTO carries all observability fields."""
 
     def test_decision_trace_has_all_required_fields(self):
-        from SERVER.shared.models import DecisionTraceEntryDTO
+        from shared.models import DecisionTraceEntryDTO
         from dataclasses import fields
         field_names = {f.name for f in fields(DecisionTraceEntryDTO)}
 
@@ -29,7 +29,7 @@ class OBS01_DecisionTraceStructure(unittest.TestCase):
                          f"Missing fields in DecisionTraceEntryDTO: {missing}")
 
     def test_decision_trace_instantiation(self):
-        from SERVER.shared.models import DecisionTraceEntryDTO
+        from shared.models import DecisionTraceEntryDTO
         trace = DecisionTraceEntryDTO(
             step_name="RAGRetrieval",
             agent_id="rag-agent-01",
@@ -46,7 +46,7 @@ class OBS02_EvidenceScoreFields(unittest.TestCase):
     """OBS-02: EvidenceScoreDTO exposes all multi-metric fields."""
 
     def test_all_metric_fields_accessible(self):
-        from SERVER.shared.models import EvidenceScoreDTO
+        from shared.models import EvidenceScoreDTO
         score = EvidenceScoreDTO(
             similarity=0.88,
             coverage=0.75,
@@ -63,7 +63,7 @@ class OBS02_EvidenceScoreFields(unittest.TestCase):
         self.assertAlmostEqual(score.composite_score, 0.878)
 
     def test_is_sufficient_flag_correct(self):
-        from SERVER.shared.models import EvidenceScoreDTO
+        from shared.models import EvidenceScoreDTO
         sufficient = EvidenceScoreDTO(0.9, 0.9, 0.9, 1.0, 0.9, composite_score=0.92)
         insufficient = EvidenceScoreDTO(0.3, 0.2, 0.4, 0.5, 0.3, composite_score=0.31)
         self.assertTrue(sufficient.is_sufficient)
@@ -74,8 +74,8 @@ class OBS03_ObservabilityCollectorInterface(unittest.TestCase):
     """OBS-03: ObservabilityCollector interface can be implemented without touching python_ai_core."""
 
     def test_concrete_collector_can_be_implemented(self):
-        from SERVER.enterprise.observability.observability_collector import ObservabilityCollector
-        from SERVER.shared.models import DecisionTraceEntryDTO
+        from enterprise.observability.observability_collector import ObservabilityCollector
+        from shared.models import DecisionTraceEntryDTO
         from typing import List, Optional, Dict
 
         class InMemoryCollector(ObservabilityCollector):
@@ -114,7 +114,7 @@ class OBS04_CorrelationIDInContracts(unittest.TestCase):
     """OBS-04: IncidentQueryContract carries query_id usable as Correlation ID."""
 
     def test_query_id_present_and_string(self):
-        from SERVER.contracts.schemas import IncidentQueryContract
+        from contracts.schemas import IncidentQueryContract
         q = IncidentQueryContract(
             query_id="CID-20260805-001",
             user_id="u1",
@@ -125,8 +125,8 @@ class OBS04_CorrelationIDInContracts(unittest.TestCase):
         self.assertTrue(len(q.query_id) > 0)
 
     def test_correlation_id_propagated_to_response(self):
-        from SERVER.contracts.schemas import IncidentQueryContract, IncidentResponseContract
-        from SERVER.shared.enums import ExecutionTrack
+        from contracts.schemas import IncidentQueryContract, IncidentResponseContract
+        from shared.enums import ExecutionTrack
         cid = "CID-20260805-001"
         q = IncidentQueryContract(
             query_id=cid, user_id="u1",

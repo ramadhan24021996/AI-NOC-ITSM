@@ -9,10 +9,10 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
-from SERVER.jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
-from SERVER.jarvis.runtime.shift_handoff_briefer import ShiftHandoffBriefer
-from SERVER.python_ai_core.knowledge.osi_layer_matrix import (
+from jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
+from jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
+from jarvis.runtime.shift_handoff_briefer import ShiftHandoffBriefer
+from knowledge.osi_layer_matrix import (
     evaluate_cross_layer_causality,
     explain_all_layers,
     explain_layer,

@@ -11,11 +11,11 @@ Menguji 5 modul Protokol & Engine Peninjauan:
   5. Gateway Review Protocol Integration
 """
 import unittest
-from SERVER.orchestrator.protocol.review_contract import AINOCReviewContractValidator
-from SERVER.orchestrator.protocol.ai_review_protocol import AIReviewProtocolEngine
-from SERVER.orchestrator.protocol.confidence_divergence import ReviewConfidenceDivergenceEvaluator
-from SERVER.orchestrator.protocol.audit_rejection_loop import AuditRejectionLoopManager
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from orchestrator.protocol.review_contract import AINOCReviewContractValidator
+from orchestrator.protocol.ai_review_protocol import AIReviewProtocolEngine
+from orchestrator.protocol.confidence_divergence import ReviewConfidenceDivergenceEvaluator
+from orchestrator.protocol.audit_rejection_loop import AuditRejectionLoopManager
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestAIReviewProtocolSuite(unittest.TestCase):

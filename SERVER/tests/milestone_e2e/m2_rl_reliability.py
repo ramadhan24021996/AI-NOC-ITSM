@@ -20,7 +20,7 @@ class RL01_RetryExponentialBackoff(unittest.TestCase):
     """RL-01: RetryManager applies exponential backoff and respects max_retries."""
 
     def test_retries_up_to_max_then_raises(self):
-        from SERVER.orchestrator.retry.retry_manager import RetryManager
+        from orchestrator.retry.retry_manager import RetryManager
         mgr = RetryManager(max_retries=3, backoff_factor=1.0)
         attempts = []
 
@@ -34,7 +34,7 @@ class RL01_RetryExponentialBackoff(unittest.TestCase):
         self.assertEqual(len(attempts), 3)
 
     def test_retry_succeeds_on_second_attempt(self):
-        from SERVER.orchestrator.retry.retry_manager import RetryManager
+        from orchestrator.retry.retry_manager import RetryManager
         mgr = RetryManager(max_retries=3, backoff_factor=1.0)
         call_count = [0]
 
@@ -49,7 +49,7 @@ class RL01_RetryExponentialBackoff(unittest.TestCase):
         self.assertEqual(call_count[0], 2)
 
     def test_non_retryable_exception_propagates_immediately(self):
-        from SERVER.orchestrator.retry.retry_manager import RetryManager
+        from orchestrator.retry.retry_manager import RetryManager
         mgr = RetryManager(max_retries=3, backoff_factor=1.0)
         calls = [0]
 
@@ -67,7 +67,7 @@ class RL02_TaskQueueBoundary(unittest.TestCase):
     """RL-02: TaskQueue respects capacity limit — overflow does not block or crash."""
 
     def test_enqueue_returns_false_when_full(self):
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.queue.task_queue import TaskQueue
         q = TaskQueue(max_size=3)
         self.assertTrue(q.enqueue("t1"))
         self.assertTrue(q.enqueue("t2"))
@@ -75,12 +75,12 @@ class RL02_TaskQueueBoundary(unittest.TestCase):
         self.assertFalse(q.enqueue("t4"))  # overflow
 
     def test_dequeue_empty_returns_none(self):
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.queue.task_queue import TaskQueue
         q = TaskQueue()
         self.assertIsNone(q.dequeue())
 
     def test_fifo_ordering(self):
-        from SERVER.orchestrator.queue.task_queue import TaskQueue
+        from orchestrator.queue.task_queue import TaskQueue
         q = TaskQueue()
         for i in range(5):
             q.enqueue(f"task_{i}")
@@ -92,7 +92,7 @@ class RL03_DIContainerIsolation(unittest.TestCase):
     """RL-03: DI Container resolves singletons correctly and raises on missing type."""
 
     def test_resolve_unregistered_raises_key_error(self):
-        from SERVER.ai_kernel.dependency_injection.container import DIContainer
+        from ai_kernel.dependency_injection.container import DIContainer
 
         class MyService:
             pass
@@ -102,8 +102,8 @@ class RL03_DIContainerIsolation(unittest.TestCase):
             container.resolve(MyService)
 
     def test_singleton_returns_same_instance(self):
-        from SERVER.ai_kernel.dependency_injection.container import DIContainer
-        from SERVER.ai_kernel.config.config_loader import ConfigLoader
+        from ai_kernel.dependency_injection.container import DIContainer
+        from ai_kernel.config.config_loader import ConfigLoader
 
         container = DIContainer()
         cfg1 = ConfigLoader()
@@ -112,8 +112,8 @@ class RL03_DIContainerIsolation(unittest.TestCase):
         self.assertIs(cfg1, cfg2)
 
     def test_factory_creates_new_instance_each_time(self):
-        from SERVER.ai_kernel.dependency_injection.container import DIContainer
-        from SERVER.ai_kernel.config.config_loader import ConfigLoader
+        from ai_kernel.dependency_injection.container import DIContainer
+        from ai_kernel.config.config_loader import ConfigLoader
 
         container = DIContainer()
         container.register_factory(ConfigLoader, lambda c: ConfigLoader())
@@ -126,7 +126,7 @@ class RL04_LifecycleShutdownOrder(unittest.TestCase):
     """RL-04: Lifecycle manager runs shutdown hooks in reverse order."""
 
     def test_shutdown_hooks_in_reverse_order(self):
-        from SERVER.ai_kernel.lifecycle.lifecycle_manager import LifecycleManager
+        from ai_kernel.lifecycle.lifecycle_manager import LifecycleManager
         order = []
         lm = LifecycleManager()
         lm.register_shutdown_hook(lambda: order.append("first"))
@@ -138,7 +138,7 @@ class RL04_LifecycleShutdownOrder(unittest.TestCase):
         self.assertFalse(lm.is_running)
 
     def test_startup_hook_failure_does_not_crash_system(self):
-        from SERVER.ai_kernel.lifecycle.lifecycle_manager import LifecycleManager
+        from ai_kernel.lifecycle.lifecycle_manager import LifecycleManager
         lm = LifecycleManager()
         good_ran = []
         lm.register_startup_hook(lambda: (_ for _ in ()).throw(RuntimeError("bad hook")))
@@ -153,7 +153,7 @@ class RL05_EncryptionFallback(unittest.TestCase):
     """RL-05: EncryptionHelper roundtrip is stable."""
 
     def test_encrypt_decrypt_roundtrip(self):
-        from SERVER.security.encryption.encryption_helper import EncryptionHelper
+        from security.encryption.encryption_helper import EncryptionHelper
         h = EncryptionHelper(secret_key="milestone-test-key-2026")
         plain = "Sensitive API Key: gsk_xxxx"
         enc = h.encrypt(plain)
@@ -162,7 +162,7 @@ class RL05_EncryptionFallback(unittest.TestCase):
         self.assertEqual(dec, plain)
 
     def test_different_keys_produce_different_ciphertext(self):
-        from SERVER.security.encryption.encryption_helper import EncryptionHelper
+        from security.encryption.encryption_helper import EncryptionHelper
         h1 = EncryptionHelper(secret_key="key-alpha")
         h2 = EncryptionHelper(secret_key="key-beta")
         plain = "same plaintext"

@@ -11,7 +11,7 @@ import json
 
 class TestSprint3Repositories(unittest.TestCase):
     def test_repository_imports(self):
-        from SERVER.repositories import (
+        from repositories import (
             BaseRepository, UnitOfWork, IncidentRepository,
             KnowledgeEntityRepository, MemoryEntityRepository,
             AuditRepository, VectorRepository,
@@ -20,7 +20,7 @@ class TestSprint3Repositories(unittest.TestCase):
         self.assertTrue(issubclass(VectorRepository, object))
 
     def test_unit_of_work_rollback_on_exception(self):
-        from SERVER.repositories.unit_of_work import UnitOfWork
+        from repositories.unit_of_work import UnitOfWork
         committed = []
         rolled_back = []
 
@@ -37,7 +37,7 @@ class TestSprint3Repositories(unittest.TestCase):
         self.assertEqual(len(committed), 0)
 
     def test_audit_repository_delete_is_forbidden(self):
-        from SERVER.repositories.audit_repository import AuditRepository
+        from repositories.audit_repository import AuditRepository
         from typing import List, Dict, Any, Optional
 
         class ConcreteAudit(AuditRepository):
@@ -55,7 +55,7 @@ class TestSprint3Repositories(unittest.TestCase):
 
 class TestSprint3Enterprise(unittest.TestCase):
     def test_enterprise_imports(self):
-        from SERVER.enterprise import (
+        from enterprise import (
             GovernancePolicyEngine, GovernancePolicy,
             StateManager, EventStore, ImmutableEventEntry,
             ObservabilityCollector, CapabilityRegistry, AgentCapability,
@@ -63,7 +63,7 @@ class TestSprint3Enterprise(unittest.TestCase):
         self.assertTrue(issubclass(GovernancePolicyEngine, object))
 
     def test_immutable_event_hash_chain(self):
-        from SERVER.enterprise.event_sourcing.event_store import ImmutableEventEntry
+        from enterprise.event_sourcing.event_store import ImmutableEventEntry
         entry = ImmutableEventEntry(
             event_id="e001",
             event_type="IncidentCreated",
@@ -77,7 +77,7 @@ class TestSprint3Enterprise(unittest.TestCase):
         self.assertEqual(h, entry.compute_hash())  # deterministic
 
     def test_capability_registry(self):
-        from SERVER.enterprise import CapabilityRegistry, AgentCapability
+        from enterprise import CapabilityRegistry, AgentCapability
         reg = CapabilityRegistry()
         cap = AgentCapability(
             agent_id="rag-agent-01",
@@ -93,14 +93,14 @@ class TestSprint3Enterprise(unittest.TestCase):
 
 class TestSprint3Security(unittest.TestCase):
     def test_security_imports(self):
-        from SERVER.security import (
+        from security import (
             SecretProvider, CredentialManager,
             KeyRotationManager, EncryptionHelper, SecurityAuditLogger,
         )
         self.assertTrue(issubclass(SecretProvider, object))
 
     def test_credential_manager_via_provider(self):
-        from SERVER.security import SecretProvider, CredentialManager
+        from security import SecretProvider, CredentialManager
         from typing import Optional
 
         class InMemoryProvider(SecretProvider):
@@ -123,7 +123,7 @@ class TestSprint3Security(unittest.TestCase):
         self.assertIsNone(cred_mgr.get_redis_url())   # not in store → None
 
     def test_encryption_helper_roundtrip(self):
-        from SERVER.security import EncryptionHelper
+        from security import EncryptionHelper
         helper = EncryptionHelper(secret_key="sprint3-test-key")
         plaintext = "Sensitive NOC credential value"
         encrypted = helper.encrypt(plaintext)
@@ -132,7 +132,7 @@ class TestSprint3Security(unittest.TestCase):
         self.assertEqual(decrypted, plaintext)
 
     def test_security_audit_logger(self):
-        from SERVER.security import SecurityAuditLogger, SecurityAuditEvent
+        from security import SecurityAuditLogger, SecurityAuditEvent
         logger = SecurityAuditLogger()
         event = SecurityAuditEvent(
             event_type="AUTH_FAILURE",

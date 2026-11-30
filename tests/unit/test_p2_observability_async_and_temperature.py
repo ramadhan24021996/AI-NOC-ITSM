@@ -18,9 +18,13 @@ from unittest.mock import MagicMock, patch, AsyncMock
 
 # Ensure project root is on sys.path
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-PYTHON_AI_CORE = os.path.join(PROJECT_ROOT, "SERVER", "python_ai_core")
+for _rel in ("04_otak_ai_python/2_penghubung_ai_molecules",):
+    _p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", _rel))
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 sys.path.insert(0, PROJECT_ROOT)
-sys.path.insert(0, PYTHON_AI_CORE)
 
 
 class TestRAGObservabilityMetrics(unittest.TestCase):

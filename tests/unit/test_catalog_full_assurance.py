@@ -17,12 +17,16 @@ import unittest
 import json
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SERVER_DIR = os.path.join(PROJECT_ROOT, "SERVER")
+for _rel in ("04_otak_ai_python/2_penghubung_ai_molecules",):
+    _p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", _rel))
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 sys.path.insert(0, PROJECT_ROOT)
-sys.path.insert(0, SERVER_DIR)
 
-from SERVER.jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
-from SERVER.jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
+from jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
+from jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
 
 
 class TestCatalogFullAssurance(unittest.TestCase):

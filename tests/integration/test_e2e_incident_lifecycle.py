@@ -19,8 +19,12 @@ import unittest
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 sys.path.insert(0, ROOT_DIR)
-sys.path.insert(0, os.path.join(ROOT_DIR, "SERVER"))
-sys.path.insert(0, os.path.join(ROOT_DIR, "SERVER", "python_ai_core"))
+for _rel in ("04_otak_ai_python/2_penghubung_ai_molecules",):
+    _p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", _rel))
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 
 class TestE2EIncidentLifecycle(unittest.TestCase):
 
@@ -54,10 +58,7 @@ class TestE2EIncidentLifecycle(unittest.TestCase):
 
     def test_02_python_closed_loop_rca_and_rag(self):
         """Tahap 2: Simulasi Diagnosa Closed-Loop Decision Orchestrator & RAG Engine"""
-        try:
-            from routers.api_router import ApiRouter
-        except ImportError:
-            from SERVER.python_ai_core.routers.api_router import ApiRouter
+        from routers.api_router import ApiRouter
 
         router = ApiRouter()
         
@@ -80,10 +81,7 @@ class TestE2EIncidentLifecycle(unittest.TestCase):
 
     def test_03_hitl_and_remediation_execution_gate(self):
         """Tahap 3: Simulasi Evaluasi Safety Gate & Eksekusi Remediasi"""
-        try:
-            from routers.api_router import ApiRouter
-        except ImportError:
-            from SERVER.python_ai_core.routers.api_router import ApiRouter
+        from routers.api_router import ApiRouter
 
         router = ApiRouter()
         rem_body = {
@@ -100,14 +98,7 @@ class TestE2EIncidentLifecycle(unittest.TestCase):
 
     def test_04_jarvis_voice_command_intent_translation(self):
         """Tahap 4: Simulasi Interaksi Suara/Teks JARVIS Command Center"""
-        try:
-            from jarvis.command.intent_router import JarvisCommandIntentRouter
-        except ImportError:
-            try:
-                from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter
-            except ImportError:
-                sys.path.insert(0, os.path.join(ROOT_DIR, "SERVER"))
-                from jarvis.command.intent_router import JarvisCommandIntentRouter
+        from jarvis.command.intent_router import JarvisCommandIntentRouter
 
         router = JarvisCommandIntentRouter()
         query = "tunjukkan topologi dan kondisi server kantor pusat"

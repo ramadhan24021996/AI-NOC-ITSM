@@ -17,12 +17,12 @@ import threading
 from unittest.mock import MagicMock, patch, ANY
 
 # ── Import Targets ────────────────────────────────────────────────────────────
-from SERVER.jarvis.voice.duplex_session import JarvisVoiceDuplexSession
-from SERVER.jarvis.voice.voice_health import (
+from jarvis.voice.duplex_session import JarvisVoiceDuplexSession
+from jarvis.voice.voice_health import (
     VoiceRateLimiter, get_voice_rate_limiter, get_voice_health,
 )
-from SERVER.jarvis.voice.tts_service import TTSService, _TTSLRUCache
-from SERVER.jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
+from jarvis.voice.tts_service import TTSService, _TTSLRUCache
+from jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
 
 
 class TestDuplexSessionStateMachine(unittest.TestCase):

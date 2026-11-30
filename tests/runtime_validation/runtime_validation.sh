@@ -31,7 +31,9 @@ echo "✔ PASS: All AI signature rules verified."
 echo "\n[STEP 3] Running Python API Router & Closed-Loop Inference Tests..."
 python3 -c "
 import sys, os, json, time, hmac, hashlib
-sys.path.insert(0, '$ROOT_DIR/SERVER/python_ai_core')
+sys.path.insert(0, '$ROOT_DIR/04_otak_ai_python/2_penghubung_ai_molecules')
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 from routers.api_router import ApiRouter
 
 router = ApiRouter()
@@ -110,7 +112,9 @@ except urllib.error.HTTPError as e:
 echo "\n[STEP 9] Validating LLM Provider & Model Provenance (Groq / llama-3.3-70b-versatile)..."
 python3 -c "
 import sys, time
-sys.path.insert(0, '$ROOT_DIR/SERVER/python_ai_core')
+sys.path.insert(0, '$ROOT_DIR/04_otak_ai_python/2_penghubung_ai_molecules')
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 from llm_router import LLMRouter
 
 router = LLMRouter()

@@ -6,12 +6,21 @@ from datetime import datetime, timedelta, timezone
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-AI_CORE = os.path.join(ROOT, "SERVER", "python_ai_core")
-if AI_CORE not in sys.path:
-    sys.path.insert(0, AI_CORE)
+AI_CORE = os.path.join(ROOT, "04_otak_ai_python")
+for sub in (
+    "",
+    "1_aturan_dan_validasi_atoms",
+    "2_penghubung_ai_molecules",
+    "3_fitur_ai_organisms/pencarian_pengetahuan_rag",
+    "3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai",
+    "3_fitur_ai_organisms/pembelajaran_mandiri",
+):
+    p = os.path.join(AI_CORE, sub) if sub else AI_CORE
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
-from SERVER.python_ai_core.engines.escalation_engine import AutoEscalationEngine
-from SERVER.python_ai_core.knowledge.knowledge_auto_builder import _resolve_bash_command
+from engines.escalation_engine import AutoEscalationEngine
+from knowledge.knowledge_auto_builder import _resolve_bash_command
 
 
 def test_p22_escalation_engine_single_elif_and_tz_aware_deadline():
@@ -58,7 +67,13 @@ def test_p22_knowledge_auto_builder_blocks_bash_newline_injection():
 
 
 def test_p22_sop_clarity_synthesizer_has_no_duplicate_stub():
-    path = os.path.join(ROOT, "SERVER", "python_ai_core", "learning", "sop_clarity_synthesizer.py")
+    path = os.path.join(
+        AI_CORE,
+        "3_fitur_ai_organisms",
+        "pembelajaran_mandiri",
+        "learning",
+        "sop_clarity_synthesizer.py",
+    )
     with open(path, "r", encoding="utf-8") as f:
         src = f.read()
     assert src.count("def run_clarity_synthesizer(") == 1

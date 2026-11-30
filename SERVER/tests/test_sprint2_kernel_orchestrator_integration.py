@@ -7,7 +7,7 @@ import unittest
 
 class TestSprint2KernelOrchestratorIntegration(unittest.TestCase):
     def test_ai_kernel_imports_and_functionality(self):
-        from SERVER.ai_kernel import ConfigLoader, LifecycleManager, DIContainer, ServiceLocator
+        from ai_kernel import ConfigLoader, LifecycleManager, DIContainer, ServiceLocator
 
         # Config Loader Test
         cfg = ConfigLoader()
@@ -34,8 +34,8 @@ class TestSprint2KernelOrchestratorIntegration(unittest.TestCase):
         ServiceLocator.clear()
 
     def test_orchestrator_imports_and_functionality(self):
-        from SERVER.orchestrator import TaskQueue, RetryManager
-        from SERVER.shared import DomainException
+        from orchestrator import TaskQueue, RetryManager
+        from shared import DomainException
 
         # Task Queue Test
         t_queue = TaskQueue(max_size=10)
@@ -57,7 +57,7 @@ class TestSprint2KernelOrchestratorIntegration(unittest.TestCase):
         self.assertEqual(res, "success")
 
     def test_integration_imports(self):
-        from SERVER.integration import UnifiedGateway, RESTHandlerBase, WebSocketGatewayBase, TelegramBotAdapter
+        from integration import UnifiedGateway, RESTHandlerBase, WebSocketGatewayBase, TelegramBotAdapter
 
         self.assertTrue(issubclass(UnifiedGateway, object))
         self.assertTrue(issubclass(RESTHandlerBase, object))

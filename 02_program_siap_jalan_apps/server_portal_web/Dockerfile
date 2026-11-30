@@ -10,7 +10,8 @@ RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
 COPY --from=builder /app/dashboard_server .
 COPY 01_tampilan_web ./01_tampilan_web
-COPY portal/remote_settings.json ./remote_settings.json
-COPY portal/ai_config.json* ./ai_config.json
+COPY 05_infrastruktur_dan_database/config_ai_dan_portal/remote_settings.json ./remote_settings.json
+COPY 05_infrastruktur_dan_database/config_ai_dan_portal/ai_config.json* ./ai_config.json
+COPY 05_infrastruktur_dan_database/config_ai_dan_portal/local_knowledge_base.json ./local_knowledge_base.json
 EXPOSE 9999
 CMD ["./dashboard_server"]

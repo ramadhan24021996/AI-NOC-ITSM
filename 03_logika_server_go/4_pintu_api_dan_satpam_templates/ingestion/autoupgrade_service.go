@@ -51,16 +51,12 @@ func HandleAgentVersionLatest(w http.ResponseWriter, r *http.Request) {
 	winCandidates := []string{
 		"02_program_siap_jalan_apps/paket_siap_sebar_dist/agent.exe",
 		"/app/02_program_siap_jalan_apps/paket_siap_sebar_dist/agent.exe",
-		"/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI/agent.exe",
-		"portal/ota_binaries/agent.exe",
 	}
 	linuxCandidates := []string{
 		"02_program_siap_jalan_apps/paket_siap_sebar_dist/osi_linux_agent",
 		"/app/02_program_siap_jalan_apps/paket_siap_sebar_dist/osi_linux_agent",
 		"02_program_siap_jalan_apps/agen_linux_endpoint/osi-agent",
 		"02_program_siap_jalan_apps/agen_linux_endpoint/linux_agent",
-		"/app/workspace/CLIENT_DISTRIBUSI_GO/05_SIAP_DISTRIBUSI/osi_linux_agent",
-		"portal/ota_binaries/osi_linux_agent",
 	}
 
 	versionInfoLock.Lock()

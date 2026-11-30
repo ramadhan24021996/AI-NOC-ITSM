@@ -13,11 +13,11 @@ import os
 import shutil
 import tempfile
 import unittest
-from SERVER.memory.staging_manager import MemoryStagingManager
-from SERVER.memory.reviewer.memory_review_engine import MemoryReviewEngine
-from SERVER.memory.exporter.knowledge_exporter import KnowledgeExporter
-from SERVER.memory.archiver.memory_archiver import MemoryArchiver
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from memory.staging_manager import MemoryStagingManager
+from memory.reviewer.memory_review_engine import MemoryReviewEngine
+from memory.exporter.knowledge_exporter import KnowledgeExporter
+from memory.archiver.memory_archiver import MemoryArchiver
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestMemoryStagingPipeline(unittest.TestCase):

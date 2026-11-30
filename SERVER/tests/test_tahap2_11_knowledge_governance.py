@@ -16,16 +16,16 @@ import os
 import shutil
 import tempfile
 import unittest
-from SERVER.memory.staging_manager import MemoryStagingManager
-from SERVER.memory.reviewer.memory_review_engine import MemoryReviewEngine
-from SERVER.memory.exporter.knowledge_exporter import KnowledgeExporter
-from SERVER.memory.archiver.memory_archiver import MemoryArchiver
-from SERVER.memory.governance.version_manager import KnowledgeVersionManager
-from SERVER.memory.governance.quality_checker import KnowledgeQualityChecker
-from SERVER.memory.governance.duplicate_detector import KnowledgeDuplicateDetector
-from SERVER.memory.governance.knowledge_linker import KnowledgeLinker
-from SERVER.memory.governance.freshness_manager import KnowledgeFreshnessManager
-from SERVER.integration.gateway.noc_integration_gateway import NOCIntegrationGateway
+from memory.staging_manager import MemoryStagingManager
+from memory.reviewer.memory_review_engine import MemoryReviewEngine
+from memory.exporter.knowledge_exporter import KnowledgeExporter
+from memory.archiver.memory_archiver import MemoryArchiver
+from memory.governance.version_manager import KnowledgeVersionManager
+from memory.governance.quality_checker import KnowledgeQualityChecker
+from memory.governance.duplicate_detector import KnowledgeDuplicateDetector
+from memory.governance.knowledge_linker import KnowledgeLinker
+from memory.governance.freshness_manager import KnowledgeFreshnessManager
+from integration.gateway.noc_integration_gateway import NOCIntegrationGateway
 
 
 class TestKnowledgeGovernanceComponents(unittest.TestCase):

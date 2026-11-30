@@ -9,14 +9,14 @@ Verifies:
   5. Pilar 5: Duplex Session skip_tts Clause Streaming & Barge-In adaptation
   6. Pilar 6: Hybrid Semantic N-Gram Similarity & Dynamic Phrase Learning
 """
-from SERVER.contracts.schemas import StructuredActionContext
-from SERVER.jarvis.cognition.chain_of_thought_engine import ChainOfThoughtEngine
-from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
-from SERVER.jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
-from SERVER.jarvis.memory.episodic_memory import EpisodicMemory
-from SERVER.jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
-from SERVER.jarvis.skills.skill_registry import get_skill_registry
-from SERVER.jarvis.voice.duplex_session import JarvisVoiceDuplexSession
+from contracts.schemas import StructuredActionContext
+from jarvis.cognition.chain_of_thought_engine import ChainOfThoughtEngine
+from jarvis.command.intent_router import JarvisCommandIntentRouter, JarvisIntent
+from jarvis.interfaces.presentation_dtos import VoiceAudioPayloadDTO
+from jarvis.memory.episodic_memory import EpisodicMemory
+from jarvis.runtime.jarvis_presentation_runtime import JarvisPresentationRuntime
+from jarvis.skills.skill_registry import get_skill_registry
+from jarvis.voice.duplex_session import JarvisVoiceDuplexSession
 
 
 def test_pilar1_pluggable_skill_registry_dispatch():
@@ -105,8 +105,8 @@ def test_pilar6_semantic_router_and_dynamic_phrase_learning():
 
 
 def test_sandbox_verifier_blocks_destructive_commands_and_tracks_history():
-    from SERVER.jarvis.sandbox.sandbox_verifier import JarvisSandboxVerifier
-    from SERVER.jarvis.noc.noc_bridge import JarvisNOCBridge
+    from jarvis.sandbox.sandbox_verifier import JarvisSandboxVerifier
+    from jarvis.noc.noc_bridge import JarvisNOCBridge
 
     bridge = JarvisNOCBridge()
     verifier = JarvisSandboxVerifier(noc_bridge=bridge)
@@ -130,8 +130,8 @@ def test_sandbox_verifier_blocks_destructive_commands_and_tracks_history():
 
 def test_data_pipeline_post_verification_rule6_and_canonical_metric_type():
     import time
-    from SERVER.python_ai_core.verification.post_verification_engine import PostVerificationEngine
-    from SERVER.python_ai_core.telemetry.telemetry_ingest_service import TelemetryIngestService
+    from verification.post_verification_engine import PostVerificationEngine
+    from telemetry.telemetry_ingest_service import TelemetryIngestService
 
     class _StubCursor:
         def __init__(self, rows):

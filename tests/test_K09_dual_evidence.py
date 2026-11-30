@@ -8,8 +8,10 @@ with T_post >= T_exec.
 import os
 import sys
 
-ROOT = os.path.join(os.path.dirname(__file__), "..")
-sys.path.insert(0, os.path.join(ROOT, "SERVER", "python_ai_core"))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "04_otak_ai_python", "2_penghubung_ai_molecules"))
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 
 import pytest
 

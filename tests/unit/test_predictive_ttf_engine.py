@@ -5,7 +5,7 @@ Unit tests for Predictive Time-To-Failure (TTF) Early Warning Engine.
 """
 import unittest
 import time
-from SERVER.python_ai_core.probabilistic.predictive_ttf_engine import PredictiveTTFEngine
+from probabilistic.predictive_ttf_engine import PredictiveTTFEngine
 
 
 class TestPredictiveTTFEngine(unittest.TestCase):

@@ -20,12 +20,12 @@ if PROJECT_ROOT not in sys.path:
 
 class TestTahap22EventInfrastructure(unittest.TestCase):
     def test_nats_jetstream_bus_imports(self):
-        from SERVER.ai_kernel import NATSJetStreamEventBus, EventBusInterface
+        from ai_kernel import NATSJetStreamEventBus, EventBusInterface
         self.assertTrue(issubclass(NATSJetStreamEventBus, EventBusInterface))
 
     def test_pub_sub_flow(self):
-        from SERVER.ai_kernel import NATSJetStreamEventBus
-        from SERVER.contracts.events import IncidentCreatedEvent
+        from ai_kernel import NATSJetStreamEventBus
+        from contracts.events import IncidentCreatedEvent
 
         bus = NATSJetStreamEventBus(stream_name="TEST_STREAM")
         received_events = []
@@ -45,8 +45,8 @@ class TestTahap22EventInfrastructure(unittest.TestCase):
         self.assertEqual(received_events[0].event_id, "EVT-1001")
 
     def test_idempotency_deduplication(self):
-        from SERVER.ai_kernel import NATSJetStreamEventBus
-        from SERVER.contracts.events import IncidentCreatedEvent
+        from ai_kernel import NATSJetStreamEventBus
+        from contracts.events import IncidentCreatedEvent
 
         bus = NATSJetStreamEventBus()
         received_events = []
@@ -67,8 +67,8 @@ class TestTahap22EventInfrastructure(unittest.TestCase):
         self.assertEqual(len(received_events), 1)
 
     def test_retry_and_dead_letter_queue_routing(self):
-        from SERVER.ai_kernel import NATSJetStreamEventBus
-        from SERVER.contracts.events import IncidentCreatedEvent
+        from ai_kernel import NATSJetStreamEventBus
+        from contracts.events import IncidentCreatedEvent
 
         bus = NATSJetStreamEventBus(max_retries=3)
         calls = [0]
@@ -98,8 +98,8 @@ class TestTahap22EventInfrastructure(unittest.TestCase):
         self.assertIn("Permanent NATS handler failure", dlq_msgs[0]["error_reason"])
 
     def test_auto_reconnect_and_graceful_disconnect(self):
-        from SERVER.ai_kernel import NATSJetStreamEventBus
-        from SERVER.contracts.events import IncidentCreatedEvent
+        from ai_kernel import NATSJetStreamEventBus
+        from contracts.events import IncidentCreatedEvent
 
         bus = NATSJetStreamEventBus()
         self.assertTrue(bus.is_connected)

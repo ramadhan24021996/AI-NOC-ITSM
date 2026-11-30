@@ -16,7 +16,7 @@ class SEC01_UnauthorizedActionRaisesDomainException(unittest.TestCase):
     """SEC-01: UnauthorizedActionException raised when RBAC blocks action."""
 
     def test_unauthorized_exception_carries_correct_info(self):
-        from SERVER.shared.errors import UnauthorizedActionException
+        from shared.errors import UnauthorizedActionException
         exc = UnauthorizedActionException(
             "User 'readonly_user' is not permitted to execute 'rollback_server'"
         )
@@ -24,8 +24,8 @@ class SEC01_UnauthorizedActionRaisesDomainException(unittest.TestCase):
         self.assertIn("rollback_server", str(exc))
 
     def test_tool_manifest_risk_level_read_only(self):
-        from SERVER.tools.interfaces import ToolManifest
-        from SERVER.shared.enums import ActionRiskLevel
+        from tools.interfaces import ToolManifest
+        from shared.enums import ActionRiskLevel
         manifest = ToolManifest(
             tool_id="ping-001",
             name="PingCheck",
@@ -38,7 +38,7 @@ class SEC01_UnauthorizedActionRaisesDomainException(unittest.TestCase):
         self.assertNotIn("execute", manifest.required_permissions)
 
     def test_highest_risk_level_enum_exists(self):
-        from SERVER.shared.enums import ActionRiskLevel
+        from shared.enums import ActionRiskLevel
         risk_values = [r.value for r in ActionRiskLevel]
         # 'critical_risk' is the highest ActionRiskLevel defined in the system
         self.assertIn("critical_risk", risk_values)
@@ -51,7 +51,7 @@ class SEC02_CapabilityRegistryEnforcesLimits(unittest.TestCase):
     """SEC-02: Agent capability registry blocks unauthorized capabilities."""
 
     def test_agent_cannot_perform_unregistered_capability(self):
-        from SERVER.enterprise.capability_registry.capability_registry import (
+        from enterprise.capability_registry.capability_registry import (
             CapabilityRegistry, AgentCapability
         )
         reg = CapabilityRegistry()
@@ -65,7 +65,7 @@ class SEC02_CapabilityRegistryEnforcesLimits(unittest.TestCase):
         self.assertFalse(reg.can_perform("nonexistent-agent", "knowledge_retrieval"))
 
     def test_agent_can_perform_registered_capability(self):
-        from SERVER.enterprise.capability_registry.capability_registry import (
+        from enterprise.capability_registry.capability_registry import (
             CapabilityRegistry, AgentCapability
         )
         reg = CapabilityRegistry()
@@ -86,8 +86,8 @@ class SEC03_SecretIsolationContract(unittest.TestCase):
         """Even if DATABASE_URL is in env, CredentialManager uses provider."""
         import os
         from typing import Optional
-        from SERVER.security.vault.secret_provider import SecretProvider
-        from SERVER.security.credentials.credential_manager import CredentialManager
+        from security.vault.secret_provider import SecretProvider
+        from security.credentials.credential_manager import CredentialManager
 
         # Set a trap env var
         os.environ["DATABASE_URL"] = "THIS_SHOULD_NOT_APPEAR"
@@ -111,7 +111,7 @@ class SEC04_AuditImmutability(unittest.TestCase):
     """SEC-04: Audit entries cannot be deleted."""
 
     def test_audit_delete_permanently_blocked(self):
-        from SERVER.repositories.audit_repository import AuditRepository
+        from repositories.audit_repository import AuditRepository
 
         class StubAudit(AuditRepository):
             def get_by_id(self, entity_id: str): return None
@@ -131,7 +131,7 @@ class SEC05_SecurityAuditEventStructure(unittest.TestCase):
     """SEC-05: Security audit event carries required fields and auto-timestamps."""
 
     def test_event_has_all_required_fields(self):
-        from SERVER.security.audit.security_audit_logger import (
+        from security.audit.security_audit_logger import (
             SecurityAuditEvent, SecurityAuditLogger
         )
         evt = SecurityAuditEvent(

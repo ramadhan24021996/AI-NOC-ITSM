@@ -16,7 +16,7 @@ import pytest
 
 @pytest.fixture
 def engine():
-    from SERVER.python_ai_core.execution.ai_executor import AIExecutionEngine
+    from execution.ai_executor import AIExecutionEngine
     return AIExecutionEngine()
 
 

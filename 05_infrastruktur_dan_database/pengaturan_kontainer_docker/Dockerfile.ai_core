@@ -1,0 +1,17 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY 04_otak_ai_python/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY 04_otak_ai_python/ /app/
+COPY 05_infrastruktur_dan_database/config_ai_dan_portal/ai_config.json /app/ai_config.json
+
+ENV OSI_AI_ROOT=/app
+ENV PYTHONPATH=/app:/app/1_aturan_dan_validasi_atoms:/app/2_penghubung_ai_molecules:/app/3_fitur_ai_organisms:/app/3_fitur_ai_organisms/pencarian_pengetahuan_rag:/app/3_fitur_ai_organisms/analisis_akar_masalah_rca:/app/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai:/app/3_fitur_ai_organisms/pembelajaran_mandiri:/app/3_fitur_ai_organisms/asisten_suara_jarvis:/app/4_jalur_layanan_templates
+ENV PYTHONUNBUFFERED=1
+
+RUN python3 -c "import os, site; p=os.path.join(site.getsitepackages()[0], 'osi_atomic.pth'); open(p,'w').write(os.environ['PYTHONPATH'].replace(':','\n')+'\n')"
+
+CMD ["python", "-u", "4_jalur_layanan_templates/ai_supervisor.py"]

@@ -43,23 +43,30 @@ func resolveWebLayout(baseDir string) webLayout {
 			break
 		}
 	}
-	portalDirSt, portalErr := os.Stat(filepath.Join(baseDir, "portal"))
-	inRepoRoot := portalErr == nil && portalDirSt.IsDir()
-	if !inRepoRoot {
-		wl.otaDir = filepath.Join(baseDir, "ota_binaries")
-		wl.audioDir = filepath.Join(baseDir, "audio")
-		wl.settingsFile = filepath.Join(baseDir, "remote_settings.json")
-		if !wl.isAtomic {
-			wl.staticDir = filepath.Join(baseDir, "static")
-			wl.templatesDir = filepath.Join(baseDir, "templates")
-		}
-	} else {
+	cfgDirSt, cfgErr := os.Stat(filepath.Join(baseDir, "05_infrastruktur_dan_database", "config_ai_dan_portal"))
+	portalStaticSt, portalStaticErr := os.Stat(filepath.Join(baseDir, "portal", "static"))
+	if wl.isAtomic && (cfgErr == nil && cfgDirSt.IsDir()) {
+		wl.otaDir = filepath.Join(baseDir, "02_program_siap_jalan_apps", "paket_siap_sebar_dist")
+		wl.audioDir = filepath.Join(wl.webDir, "8_aset_gambar_suara_offline", "audio")
+		wl.settingsFile = filepath.Join(baseDir, "05_infrastruktur_dan_database", "config_ai_dan_portal", "remote_settings.json")
+	} else if portalStaticErr == nil && portalStaticSt.IsDir() {
 		wl.otaDir = filepath.Join(baseDir, "portal/ota_binaries")
 		wl.audioDir = filepath.Join(baseDir, "portal/audio")
 		wl.settingsFile = filepath.Join(baseDir, "portal/settings.json")
 		if !wl.isAtomic {
 			wl.staticDir = filepath.Join(baseDir, "portal/static")
 			wl.templatesDir = filepath.Join(baseDir, "portal/templates")
+		}
+	} else {
+		wl.otaDir = filepath.Join(baseDir, "02_program_siap_jalan_apps", "paket_siap_sebar_dist")
+		if _, err := os.Stat(wl.otaDir); err != nil {
+			wl.otaDir = filepath.Join(baseDir, "ota_binaries")
+		}
+		wl.audioDir = filepath.Join(baseDir, "audio")
+		wl.settingsFile = filepath.Join(baseDir, "remote_settings.json")
+		if !wl.isAtomic {
+			wl.staticDir = filepath.Join(baseDir, "static")
+			wl.templatesDir = filepath.Join(baseDir, "templates")
 		}
 	}
 	if wl.isAtomic {

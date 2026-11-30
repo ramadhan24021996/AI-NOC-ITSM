@@ -8,11 +8,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from SERVER.python_ai_core.telemetry.store_and_forward import StoreAndForwardEngine
-from SERVER.python_ai_core.learning.distributed_lock import DistributedLockManager
-from SERVER.python_ai_core.governance.obsidian_vault_parser import ObsidianVaultParser
-from SERVER.python_ai_core.governance.sop_registry_engine import SOPRegistryEngine
-from SERVER.python_ai_core.governance.post_mortem_vault_exporter import PostMortemVaultExporter
+from telemetry.store_and_forward import StoreAndForwardEngine
+from learning.distributed_lock import DistributedLockManager
+from governance.obsidian_vault_parser import ObsidianVaultParser
+from governance.sop_registry_engine import SOPRegistryEngine
+from governance.post_mortem_vault_exporter import PostMortemVaultExporter
 
 
 def test_p21_store_and_forward_requires_ack_before_delete(tmp_path):
@@ -126,7 +126,7 @@ def test_p21_postmortem_exporter_prevents_yaml_injection_and_redacts_secrets(tmp
 
 
 def test_p21_replay_engine_suppresses_rollback_in_simulation_mode():
-    from SERVER.python_ai_core.engines.replay_engine import ReplaySimulationEngine
+    from engines.replay_engine import ReplaySimulationEngine
 
     published = []
 

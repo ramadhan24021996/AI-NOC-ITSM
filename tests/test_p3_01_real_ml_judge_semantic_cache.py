@@ -4,13 +4,15 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-AI_CORE = os.path.join(ROOT, "SERVER", "python_ai_core")
-if AI_CORE not in sys.path:
-    sys.path.insert(0, AI_CORE)
+_MOL = os.path.join(ROOT, "04_otak_ai_python", "2_penghubung_ai_molecules")
+if _MOL not in sys.path:
+    sys.path.insert(0, _MOL)
+from shared.runtime_paths import ensure_python_paths
+ensure_python_paths()
 
-from SERVER.python_ai_core.learning.local_decision_tree_engine import LocalDecisionTreeEngine
-from SERVER.python_ai_core.evaluation.llm_judge_evaluator import LLMJudgeEvaluator
-from SERVER.python_ai_core.core.semantic_cache_manager import SemanticCacheManager
+from learning.local_decision_tree_engine import LocalDecisionTreeEngine
+from evaluation.llm_judge_evaluator import LLMJudgeEvaluator
+from core.semantic_cache_manager import SemanticCacheManager
 
 
 def test_p31_local_decision_tree_uses_real_random_forest_classifier(tmp_path):

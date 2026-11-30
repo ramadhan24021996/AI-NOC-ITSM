@@ -7,8 +7,8 @@ Tests:
 """
 import unittest
 from typing import Dict, Any
-from SERVER.security.privacy_redactor import PrivacyAutoRedactor
-from SERVER.python_ai_core.adapters.mcp_adapter import MCPAdapterGateway, MCPToolDefinition
+from security.privacy_redactor import PrivacyAutoRedactor
+from adapters.mcp_adapter import MCPAdapterGateway, MCPToolDefinition
 
 
 class TestEnterprisePrivacyAndMCP(unittest.TestCase):
@@ -78,7 +78,7 @@ class TestEnterprisePrivacyAndMCP(unittest.TestCase):
         self.assertEqual(res_fail.status, "FAILED")
 
     def test_llm_voice_command_translator(self):
-        from SERVER.jarvis.cognition.llm_command_translator import LLMVoiceCommandTranslator
+        from jarvis.cognition.llm_command_translator import LLMVoiceCommandTranslator
         translator = LLMVoiceCommandTranslator()
 
         # Test voice transcript translation

@@ -7,9 +7,9 @@ import unittest
 
 class TestSprint1CoreFoundation(unittest.TestCase):
     def test_shared_domain_imports(self):
-        from SERVER.shared import IncidentSeverity, ExecutionTrack, TrustRating, ActionRiskLevel
-        from SERVER.shared import DomainException, InsufficientEvidenceException
-        from SERVER.shared import KnowledgeChunkDTO, EvidenceScoreDTO
+        from shared import IncidentSeverity, ExecutionTrack, TrustRating, ActionRiskLevel
+        from shared import DomainException, InsufficientEvidenceException
+        from shared import KnowledgeChunkDTO, EvidenceScoreDTO
 
         self.assertEqual(IncidentSeverity.CRITICAL.value, "critical")
         self.assertEqual(ExecutionTrack.FAST_TRACK.value, "fast_track")
@@ -19,8 +19,8 @@ class TestSprint1CoreFoundation(unittest.TestCase):
         self.assertTrue(score.is_sufficient)
 
     def test_shared_adapters(self):
-        from SERVER.shared.adapters import legacy_chunk_dict_to_dto, compute_composite_evidence_score
-        from SERVER.shared import TrustRating
+        from shared.adapters import legacy_chunk_dict_to_dto, compute_composite_evidence_score
+        from shared import TrustRating
 
         raw_chunk = {
             "chunk_id": "c101",
@@ -38,7 +38,7 @@ class TestSprint1CoreFoundation(unittest.TestCase):
         self.assertTrue(ev_score.is_sufficient)
 
     def test_contracts_domain_imports(self):
-        from SERVER.contracts import IncidentQueryContract, IncidentResponseContract, IncidentCreatedEvent
+        from contracts import IncidentQueryContract, IncidentResponseContract, IncidentCreatedEvent
 
         query = IncidentQueryContract("q1", "u1", "operator", "Cek Nginx")
         self.assertEqual(query.query_id, "q1")
@@ -47,18 +47,18 @@ class TestSprint1CoreFoundation(unittest.TestCase):
         self.assertEqual(event.event_type, "IncidentCreated")
 
     def test_knowledge_domain_imports(self):
-        from SERVER.knowledge import KnowledgeProvider, KnowledgeRepository, KnowledgeRetriever, KnowledgeValidator
+        from knowledge import KnowledgeProvider, KnowledgeRepository, KnowledgeRetriever, KnowledgeValidator
 
         self.assertTrue(issubclass(KnowledgeProvider, object))
 
     def test_memory_domain_imports(self):
-        from SERVER.memory import MemoryStore, ConversationMemory, EpisodeMemory, SemanticMemory
+        from memory import MemoryStore, ConversationMemory, EpisodeMemory, SemanticMemory
 
         self.assertTrue(issubclass(MemoryStore, object))
 
     def test_tools_domain_imports(self):
-        from SERVER.tools import Tool, ToolManifest, ToolExecutor, PermissionChecker, TimeoutManager
-        from SERVER.shared import ActionRiskLevel
+        from tools import Tool, ToolManifest, ToolExecutor, PermissionChecker, TimeoutManager
+        from shared import ActionRiskLevel
 
         manifest = ToolManifest("t1", "Ping", "Check ICMP", "1.0", ActionRiskLevel.READ_ONLY)
         self.assertEqual(manifest.tool_id, "t1")

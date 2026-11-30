@@ -25,7 +25,7 @@ class TestTahap27ProductionValidation(unittest.TestCase):
     # ── 1. Telemetry Receiver Resilience ─────────────────────────────────────
     def test_receiver_resilience_on_malformed_stream(self):
         """Netdata & Agent receivers dapat memulihkan diri dari stream payload yang rusak."""
-        from SERVER.integration.telemetry import NetdataReceiver, AgentReceiver
+        from integration.telemetry import NetdataReceiver, AgentReceiver
 
         netdata_rcvr = NetdataReceiver()
         agent_rcvr = AgentReceiver()
@@ -50,7 +50,7 @@ class TestTahap27ProductionValidation(unittest.TestCase):
     # ── 2. LLM Failover & Timeout Resilience ─────────────────────────────────
     def test_llm_provider_failover(self):
         """LLMDispatcher otomatis fallback jika primary LLM provider timeout/gagal."""
-        from SERVER.orchestrator.dispatcher.llm_dispatcher import LLMDispatcher
+        from orchestrator.dispatcher.llm_dispatcher import LLMDispatcher
 
         dispatcher = LLMDispatcher()
         # Mock failure pada primary provider
@@ -69,7 +69,7 @@ class TestTahap27ProductionValidation(unittest.TestCase):
     # ── 3. RAG / Persistence Resilience ──────────────────────────────────────
     def test_rag_fallback_on_db_disconnect(self):
         """RAGDispatcher fallback dengan aman jika PostgreSQL / pgvector tidak dapat dijangkau."""
-        from SERVER.orchestrator.dispatcher.rag_dispatcher import RAGDispatcher
+        from orchestrator.dispatcher.rag_dispatcher import RAGDispatcher
 
         rag = RAGDispatcher()
         res = rag.retrieve_sync("Query server failure", limit=3)
@@ -79,8 +79,8 @@ class TestTahap27ProductionValidation(unittest.TestCase):
     # ── 4. Audit Trail Completeness Under Stress ──────────────────────────────
     def test_audit_trail_completeness_under_stress(self):
         """ToolAuditLogger mencatat seluruh aksi yang ditolak & diizinkan tanpa kehilangan log."""
-        from SERVER.tools.dispatcher import ToolDispatcher
-        from SERVER.tools.interfaces import ToolRequest
+        from tools.dispatcher import ToolDispatcher
+        from tools.interfaces import ToolRequest
 
         dispatcher = ToolDispatcher()
         for i in range(10):
@@ -98,9 +98,11 @@ class TestTahap27ProductionValidation(unittest.TestCase):
 
     # ── 5. Compatibility Domain Safeguard ────────────────────────────────────
     def test_compatibility_layer_exists_and_functional(self):
-        """Domain SERVER/compatibility/ tetap ada dan terakses sampai migrasi produksi selesai."""
-        compat_path = os.path.join(PROJECT_ROOT, "SERVER", "compatibility")
-        self.assertTrue(os.path.exists(compat_path), "SERVER/compatibility directory must be preserved!")
+        """Domain compatibility/ tetap ada dan terakses sampai migrasi produksi selesai."""
+        compat_path = os.path.join(
+            PROJECT_ROOT, "04_otak_ai_python", "1_aturan_dan_validasi_atoms", "compatibility"
+        )
+        self.assertTrue(os.path.exists(compat_path), "compatibility directory must be preserved!")
 
 
 if __name__ == "__main__":
