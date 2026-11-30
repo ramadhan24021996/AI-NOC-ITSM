@@ -97,12 +97,27 @@ func Test_K04_IsPublicPath(t *testing.T) {
 	}
 }
 
-// test_K04_csrf_login_exempt: /api/auth/login must NOT get a CSRF-403.
+// test_K04_csrf_login_exempt: /api/auth/login and /api/auth/login/send-otp must NOT get a CSRF-403.
 func Test_K04_CsrfLoginExempt(t *testing.T) {
 	r := csrfRouter()
+	r.POST("/api/auth/login/send-otp", func(c *gin.Context) { c.Status(http.StatusOK) })
+
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/auth/login", nil))
 	if w.Code == http.StatusForbidden {
 		t.Errorf("K-04: CSRF middleware wrongly rejected /api/auth/login with 403")
+	}
+
+	wOTP := httptest.NewRecorder()
+	r.ServeHTTP(wOTP, httptest.NewRequest(http.MethodPost, "/api/auth/login/send-otp", nil))
+	if wOTP.Code == http.StatusForbidden {
+		t.Errorf("K-04: CSRF middleware wrongly rejected /api/auth/login/send-otp with 403")
+	}
+
+	rAuth := minimalRouter()
+	wProtected := httptest.NewRecorder()
+	rAuth.ServeHTTP(wProtected, httptest.NewRequest(http.MethodPost, "/api/auth/mfa/send-otp", nil))
+	if wProtected.Code != http.StatusUnauthorized {
+		t.Errorf("expected 401 on unauthenticated /api/auth/mfa/send-otp, got %d", wProtected.Code)
 	}
 }

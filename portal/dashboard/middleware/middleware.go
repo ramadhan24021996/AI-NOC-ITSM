@@ -44,8 +44,9 @@ var publicExact = map[string]string{
 	"/api/health/services": "service health probe (owner: ops)",
 	"/api/jarvis/health":   "jarvis voice liveness probe (owner: jarvis)",
 	"/api/ai_command":      "portal guest ai assistant (owner: portal)",
-	"/api/auth/login":      "credential exchange (owner: auth)",
-	"/api/auth/refresh":    "sliding session token refresh (owner: auth)",
+	"/api/auth/login":          "credential exchange (owner: auth)",
+	"/api/auth/login/send-otp": "pre-auth mfa otp resend (requires valid password; owner: auth)",
+	"/api/auth/refresh":        "sliding session token refresh (owner: auth)",
 }
 
 // publicPrefixes: static assets only.
@@ -88,7 +89,7 @@ func wsBearerFromSubprotocol(c *gin.Context) string {
 // IsMFAEnrollmentAllowedPath reports whether a scoped MFA-enrollment token may access the given route.
 func IsMFAEnrollmentAllowedPath(path string) bool {
 	switch path {
-	case "/api/auth/mfa/setup", "/api/auth/mfa/enable", "/api/auth/mfa/status", "/api/auth/verify", "/api/auth/logout":
+	case "/api/auth/mfa/setup", "/api/auth/mfa/send-otp", "/api/auth/mfa/enable", "/api/auth/mfa/status", "/api/auth/verify", "/api/auth/logout":
 		return true
 	default:
 		return false
@@ -173,16 +174,17 @@ func AuthMiddleware(db *gorm.DB, rdb ...*redis.Client) gin.HandlerFunc {
 				}
 			}
 			var dbUser struct {
-				Username  string `gorm:"column:username"`
-				RoleName  string `gorm:"column:role_name"`
-				MFASecret string `gorm:"column:mfa_secret"`
+				Username   string `gorm:"column:username"`
+				RoleName   string `gorm:"column:role_name"`
+				MFASecret  string `gorm:"column:mfa_secret"`
+				MFAEnabled bool   `gorm:"column:mfa_enabled"`
 			}
-			if err := db.Table("rbac_users").Select("username, role_name, COALESCE(mfa_secret, '') as mfa_secret").Where("api_token = ? AND api_token != ''", apiKey).First(&dbUser).Error; err == nil {
+			if err := db.Table("rbac_users").Select("username, role_name, COALESCE(mfa_secret, '') as mfa_secret, COALESCE(mfa_enabled, false) as mfa_enabled").Where("api_token = ? AND api_token != ''", apiKey).First(&dbUser).Error; err == nil {
 				// P1-1: Enforce MFA enrollment policy on API keys for roles with enforce_mfa=true
 				var policy struct {
 					EnforceMFA bool `gorm:"column:enforce_mfa"`
 				}
-				if pErr := db.Table("rbac_session_policies").Select("enforce_mfa").Where("LOWER(role_name) = LOWER(?)", dbUser.RoleName).First(&policy).Error; pErr == nil && policy.EnforceMFA && strings.TrimSpace(dbUser.MFASecret) == "" {
+				if pErr := db.Table("rbac_session_policies").Select("enforce_mfa").Where("LOWER(role_name) = LOWER(?)", dbUser.RoleName).First(&policy).Error; pErr == nil && policy.EnforceMFA && !dbUser.MFAEnabled && strings.TrimSpace(dbUser.MFASecret) == "" {
 					c.JSON(http.StatusForbidden, gin.H{
 						"error":                   "MFA enrollment required",
 						"message":                 "API key ditolak karena role Anda mewajibkan aktivasi 2FA (TOTP) terlebih dahulu.",

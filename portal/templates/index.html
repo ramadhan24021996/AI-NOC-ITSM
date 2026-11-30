@@ -187,11 +187,18 @@
           </div>
         </div>
         <div class="lk-ig" id="login-mfa-group" style="display:none">
-          <div class="lk-il" style="display:flex;align-items:center;"><svg style="width:12px;height:12px;fill:#fbbf24;margin-right:6px;" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg> Authenticator OTP (2FA)</div>
-          <div class="lk-iw">
-            <span class="lk-ii" style="display:flex;align-items:center;justify-content:center;color:#fbbf24;">2FA</span>
-            <input id="login-mfa" type="text" inputmode="numeric" maxlength="6" class="lk-if" value="" placeholder="Kode 6 digit TOTP..." autocomplete="one-time-code" onkeydown="if(event.key==='Enter') doLoginNOC()">
+          <div class="lk-il" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span style="display:flex;align-items:center;">
+              <svg style="width:12px;height:12px;fill:#fbbf24;margin-right:6px;" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg>
+              <span id="login-mfa-label">Authenticator OTP (2FA)</span>
+            </span>
+            <button type="button" id="login-mfa-resend-btn" onclick="resendLoginOtp()" style="display:none;background:none;border:none;color:#38bdf8;font-size:11px;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;">Kirim Ulang OTP</button>
           </div>
+          <div class="lk-iw">
+            <span class="lk-ii" id="login-mfa-badge" style="display:flex;align-items:center;justify-content:center;color:#fbbf24;">2FA</span>
+            <input id="login-mfa" type="text" inputmode="numeric" maxlength="6" class="lk-if" value="" placeholder="Kode 6 digit OTP..." autocomplete="one-time-code" onkeydown="if(event.key==='Enter') doLoginNOC()">
+          </div>
+          <div id="login-mfa-hint" style="display:none;font-size:11px;color:#93c5fd;margin-top:4px;"></div>
         </div>
         <button class="lk-btn" onclick="doLoginNOC()" id="lk-btn" style="display:flex;align-items:center;justify-content:center;gap:8px;">
           <svg style="width:16px;height:16px;fill:currentColor;" viewBox="0 0 24 24"><path d="M11 7L9.6 8.4l2.6 2.6H2v2h10.2l-2.6 2.6L11 17l5-5-5-5zm9 12h-8v2h8c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2h-8v2h8v14z"/></svg>
@@ -5435,6 +5442,23 @@
                         placeholder="Emoji atau Inisial...">
                     </div>
                     <div>
+                      <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">Email (Untuk OTP 2FA)</label>
+                      <input type="email" id="prof-email" class="inp" style="width:100%"
+                        placeholder="operator@perusahaan.com">
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px">
+                      <div>
+                        <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">No. HP / WhatsApp</label>
+                        <input type="text" id="prof-phone" class="inp" style="width:100%"
+                          placeholder="+628123456789">
+                      </div>
+                      <div>
+                        <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">Telegram Chat ID</label>
+                        <input type="text" id="prof-telegram-chat-id" class="inp" style="width:100%"
+                          placeholder="Chat ID (angka)...">
+                      </div>
+                    </div>
+                    <div>
                       <label class="inp-label" style="font-weight:600;margin-bottom:4px;display:block">API Token (Untuk
                         Integrasi/Agent)</label>
                       <div style="display:flex; gap:8px">
@@ -5471,19 +5495,19 @@
                   </div>
                 </div>
 
-                <!-- Two-Factor Authentication (TOTP 2FA) -->
+                <!-- Two-Factor Authentication (Multi-Channel 2FA) -->
                 <div style="margin-top:20px; border-top:1px solid var(--bd); padding-top:16px" id="rbac-mfa-section">
                   <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px">
                     <div>
                       <h4 style="font-size:12.5px; font-weight:700; color:var(--blue2); margin-bottom:2px">
-                        <i class="fa-solid fa-shield-halved"></i> Two-Factor Authentication (TOTP 2FA)
+                        <i class="fa-solid fa-shield-halved"></i> Two-Factor Authentication (Multi-Channel 2FA)
                       </h4>
-                      <span style="font-size:11px; color:var(--txt2)">Lindungi login akun dengan kode OTP 6-digit standar RFC 6238.</span>
+                      <span style="font-size:11px; color:var(--txt2)">Lindungi login akun dengan kode OTP 6-digit via Email (SMTP), No. HP / WhatsApp, Telegram Bot, atau Authenticator App (TOTP).</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:8px">
                       <span id="prof-mfa-badge" class="tag tag-gray">Memeriksa MFA...</span>
                       <button type="button" id="prof-mfa-setup-btn" class="btn btn-primary btn-xs"
-                        onclick="Panels.rbac.setupMfa()" style="display:none"><i class="fa-solid fa-qrcode"></i> Setup 2FA</button>
+                        onclick="Panels.rbac.setupMfa()" style="display:none"><i class="fa-solid fa-shield-halved"></i> Setup 2FA</button>
                       <button type="button" id="prof-mfa-disable-toggle-btn" class="btn btn-danger btn-xs"
                         onclick="Panels.rbac.toggleDisableMfaPanel(true)" style="display:none"><i class="fa-solid fa-lock-open"></i> Nonaktifkan 2FA</button>
                     </div>
@@ -5491,20 +5515,45 @@
 
                   <div id="prof-mfa-setup-panel"
                     style="display:none; background:var(--glass); border:1px solid var(--bd2); border-radius:6px; padding:12px; margin-top:8px">
-                    <div style="font-size:11.5px; color:var(--txt2); margin-bottom:8px">
-                      Tambahkan akun menggunakan <b>Secret Key</b> atau URI <code>otpauth://</code> di Authenticator app,
-                      lalu konfirmasi dengan kode OTP 6-digit dan Password Anda saat ini.
-                    </div>
-                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin-bottom:10px">
-                      <div>
-                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Secret Key (Base32)</label>
-                        <input type="text" id="prof-mfa-secret" class="inp" readonly style="width:100%; font-family:monospace">
-                      </div>
-                      <div>
-                        <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">OTPAuth URI</label>
-                        <input type="text" id="prof-mfa-uri" class="inp" readonly style="width:100%; font-family:monospace; font-size:10.5px">
+                    <div style="margin-bottom:10px">
+                      <label class="inp-label" style="font-weight:600; display:block; margin-bottom:6px">Pilih Metode Pengiriman OTP 2FA</label>
+                      <div style="display:flex; flex-wrap:wrap; gap:6px" id="prof-mfa-channel-tabs">
+                        <button type="button" class="btn btn-xs btn-primary prof-mfa-ch-btn" data-mfa-ch="email" onclick="Panels.rbac.selectMfaChannel('email')">📧 Email (SMTP)</button>
+                        <button type="button" class="btn btn-xs btn-ghost prof-mfa-ch-btn" data-mfa-ch="phone" onclick="Panels.rbac.selectMfaChannel('phone')">📱 No. HP / WhatsApp</button>
+                        <button type="button" class="btn btn-xs btn-ghost prof-mfa-ch-btn" data-mfa-ch="telegram" onclick="Panels.rbac.selectMfaChannel('telegram')">✈️ Telegram Bot</button>
+                        <button type="button" class="btn btn-xs btn-ghost prof-mfa-ch-btn" data-mfa-ch="totp" onclick="Panels.rbac.selectMfaChannel('totp')">🔐 Authenticator App (TOTP)</button>
                       </div>
                     </div>
+
+                    <div id="prof-mfa-otp-box" style="margin-bottom:10px; padding:10px; border:1px solid var(--bd); border-radius:6px; background:rgba(15,23,42,.35)">
+                      <div id="prof-mfa-provider-status" style="font-size:11px; margin-bottom:8px; color:var(--txt2)"></div>
+                      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
+                        <div style="flex:1; min-width:230px">
+                          <label class="inp-label" id="prof-mfa-dest-label" style="font-weight:600; display:block; margin-bottom:3px">Alamat Email Tujuan OTP</label>
+                          <input type="text" id="prof-mfa-destination" class="inp" style="width:100%" placeholder="operator@perusahaan.com">
+                        </div>
+                        <button type="button" id="prof-mfa-send-otp-btn" class="btn btn-primary btn-sm" onclick="Panels.rbac.sendEnrollOtp()">📨 Kirim Kode OTP</button>
+                      </div>
+                      <div id="prof-mfa-otp-sent-hint" style="display:none; font-size:11px; color:var(--green); margin-top:6px"></div>
+                    </div>
+
+                    <div id="prof-mfa-totp-box" style="display:none">
+                      <div style="font-size:11.5px; color:var(--txt2); margin-bottom:8px">
+                        Tambahkan akun menggunakan <b>Secret Key</b> atau URI <code>otpauth://</code> di Authenticator app,
+                        lalu konfirmasi dengan kode OTP 6-digit dan Password Anda saat ini.
+                      </div>
+                      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; margin-bottom:10px">
+                        <div>
+                          <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Secret Key (Base32)</label>
+                          <input type="text" id="prof-mfa-secret" class="inp" readonly style="width:100%; font-family:monospace">
+                        </div>
+                        <div>
+                          <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">OTPAuth URI</label>
+                          <input type="text" id="prof-mfa-uri" class="inp" readonly style="width:100%; font-family:monospace; font-size:10.5px">
+                        </div>
+                      </div>
+                    </div>
+
                     <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
                       <div style="min-width:150px">
                         <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Kode OTP 6-Digit</label>
@@ -5521,6 +5570,10 @@
 
                   <div id="prof-mfa-disable-panel"
                     style="display:none; background:rgba(239,68,68,.06); border:1px solid rgba(239,68,68,.25); border-radius:6px; padding:12px; margin-top:8px">
+                    <div id="prof-mfa-disable-otp-row" style="display:none; margin-bottom:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px">
+                      <span id="prof-mfa-disable-hint" style="font-size:11px; color:var(--txt2)">Kirim OTP konfirmasi ke tujuan 2FA aktif Anda.</span>
+                      <button type="button" id="prof-mfa-send-disable-otp-btn" class="btn btn-ghost btn-xs" onclick="Panels.rbac.sendDisableOtp()">📨 Kirim OTP Penonaktifan</button>
+                    </div>
                     <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end">
                       <div style="min-width:200px; flex:1">
                         <label class="inp-label" style="font-weight:600; display:block; margin-bottom:3px">Password Saat Ini</label>

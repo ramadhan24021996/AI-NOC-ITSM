@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
 	"net/http"
@@ -29,6 +30,7 @@ type Handler struct {
 	db            *gorm.DB
 	rdb           *redis.Client
 	mfaPending    sync.Map
+	otpChallenges sync.Map
 	rotatedTokens sync.Map
 }
 
@@ -37,6 +39,12 @@ func EnsureAuthSchema(db *gorm.DB) {
 		return
 	}
 	db.Exec("ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS mfa_secret TEXT DEFAULT ''")
+	db.Exec("ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT ''")
+	db.Exec("ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS phone_number TEXT NOT NULL DEFAULT ''")
+	db.Exec("ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT NOT NULL DEFAULT ''")
+	db.Exec("ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS mfa_channel TEXT NOT NULL DEFAULT 'totp'")
+	db.Exec("ALTER TABLE rbac_users ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE")
+	db.Exec("UPDATE rbac_users SET mfa_enabled = TRUE, mfa_channel = 'totp' WHERE COALESCE(mfa_secret, '') != '' AND mfa_enabled = FALSE")
 }
 
 func NewHandler(db *gorm.DB, rdb *redis.Client) *Handler {
@@ -47,12 +55,14 @@ func NewHandler(db *gorm.DB, rdb *redis.Client) *Handler {
 
 func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	r.POST("/api/auth/login", h.Login)
+	r.POST("/api/auth/login/send-otp", h.SendLoginOTP)
 	r.POST("/api/auth/refresh", h.Refresh)
 	r.POST("/api/auth/logout", h.Logout)
 	r.POST("/api/auth/logout_all", h.LogoutAllDevices)
 	r.GET("/api/auth/verify", h.Verify)
 	r.GET("/api/auth/mfa/status", h.GetMFAStatus)
 	r.POST("/api/auth/mfa/setup", h.SetupMFA)
+	r.POST("/api/auth/mfa/send-otp", h.SendMFAOTP)
 	r.POST("/api/auth/mfa/enable", h.EnableMFA)
 	r.POST("/api/auth/mfa/disable", h.DisableMFA)
 	r.GET("/api/rbac/roles", h.GetRoles)
@@ -88,10 +98,41 @@ type RBACUser struct {
 	RoleName          string `gorm:"column:role_name;not null" json:"role_name"`
 	DisplayName       string `gorm:"column:display_name" json:"display_name"`
 	Avatar            string `gorm:"column:avatar" json:"avatar"`
+	Email             string `gorm:"column:email" json:"email"`
+	PhoneNumber       string `gorm:"column:phone_number" json:"phone_number"`
+	TelegramChatID    string `gorm:"column:telegram_chat_id" json:"telegram_chat_id"`
 	APIToken          string `gorm:"column:api_token" json:"api_token,omitempty"`
 	MFASecret         string `gorm:"column:mfa_secret" json:"-"`
-	MFAEnabled        bool   `gorm:"-" json:"mfa_enabled"`
+	MFAChannel        string `gorm:"column:mfa_channel" json:"mfa_channel"`
+	MFAEnabled        bool   `gorm:"column:mfa_enabled" json:"mfa_enabled"`
 	DashboardSettings string `gorm:"column:dashboard_settings;not null;default:'{}'" json:"dashboard_settings"`
+}
+
+func effectiveMFAChannel(u RBACUser) string {
+	ch := strings.ToLower(strings.TrimSpace(u.MFAChannel))
+	if ch != "" {
+		if norm, err := NormalizeMFAChannel(ch); err == nil {
+			return norm
+		}
+	}
+	return MFAChannelTOTP
+}
+
+func userHasMFAEnabled(u RBACUser) bool {
+	return u.MFAEnabled || strings.TrimSpace(u.MFASecret) != ""
+}
+
+func userMFADestination(u RBACUser, channel string) string {
+	switch channel {
+	case MFAChannelEmail:
+		return strings.TrimSpace(u.Email)
+	case MFAChannelPhone:
+		return strings.TrimSpace(u.PhoneNumber)
+	case MFAChannelTelegram:
+		return strings.TrimSpace(u.TelegramChatID)
+	default:
+		return ""
+	}
 }
 
 type SessionPolicy struct {
@@ -463,6 +504,26 @@ func (h *Handler) issueSessionTokenWithScope(ctx context.Context, username, role
 	return token, jti, expTime.Unix(), timeoutMin * 60, nil
 }
 
+func (h *Handler) authenticateUserCredentials(userID, password string) (RBACUser, string, bool) {
+	var dbUser RBACUser
+	if userID == "" || password == "" {
+		return dbUser, "", false
+	}
+	if h.db != nil {
+		_ = h.db.Table("rbac_users").Where("username = ?", userID).First(&dbUser).Error
+	}
+	if role, ok := ldapValidateFn(userID, password); ok {
+		return dbUser, role, true
+	}
+	if h.db != nil && dbUser.Username != "" {
+		// Enforce bcrypt hashes only; locked (!LOCKED-RESET-REQUIRED) or non-bcrypt passwords cannot log in.
+		if strings.HasPrefix(dbUser.Password, "$2") && bcrypt.CompareHashAndPassword([]byte(dbUser.Password), []byte(password)) == nil {
+			return dbUser, dbUser.RoleName, true
+		}
+	}
+	return dbUser, "", false
+}
+
 func (h *Handler) Login(c *gin.Context) {
 	var req struct {
 		UserID   string `json:"user_id" binding:"required"`
@@ -476,96 +537,233 @@ func (h *Handler) Login(c *gin.Context) {
 	}
 	req.UserID = strings.TrimSpace(req.UserID)
 
-	if req.UserID != "" && req.Password != "" {
-		var role string
-		var ok bool
-		var dbUser RBACUser
+	dbUser, role, ok := h.authenticateUserCredentials(req.UserID, req.Password)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		return
+	}
 
-		if h.db != nil {
-			_ = h.db.Table("rbac_users").Where("username = ?", req.UserID).First(&dbUser).Error
-		}
+	policy := h.getRoleSessionPolicy(role)
+	mfaStatus := "NOT_REQUIRED"
+	mfaEnrollmentRequired := false
+	activeChannel := effectiveMFAChannel(dbUser)
 
-		role, ok = ldapValidateFn(req.UserID, req.Password)
-		if !ok && h.db != nil && dbUser.Username != "" {
-			// Enforce bcrypt hashes only; locked (!LOCKED-RESET-REQUIRED) or non-bcrypt passwords cannot log in.
-			if strings.HasPrefix(dbUser.Password, "$2") && bcrypt.CompareHashAndPassword([]byte(dbUser.Password), []byte(req.Password)) == nil {
-				role = dbUser.RoleName
-				ok = true
+	if userHasMFAEnabled(dbUser) {
+		mfaCode := strings.TrimSpace(req.MFACode)
+		if activeChannel == MFAChannelTOTP {
+			if mfaCode == "" {
+				c.JSON(http.StatusForbidden, gin.H{
+					"error":        "MFA code required",
+					"message":      "Autentikasi 2FA (Authenticator TOTP) diwajibkan untuk akun ini.",
+					"mfa_required": true,
+					"mfa_channel":  MFAChannelTOTP,
+					"mfa_status":   "REQUIRED_TOTP",
+				})
+				return
 			}
-		}
-
-		if ok {
-			policy := h.getRoleSessionPolicy(role)
-
-			mfaStatus := "NOT_REQUIRED"
-			mfaEnrollmentRequired := false
-			if strings.TrimSpace(dbUser.MFASecret) != "" {
-				mfaCode := strings.TrimSpace(req.MFACode)
-				if mfaCode == "" {
-					c.JSON(http.StatusForbidden, gin.H{
-						"error":        "MFA code required",
-						"message":      "Autentikasi 2FA (TOTP) diwajibkan untuk akun ini.",
-						"mfa_required": true,
-						"mfa_status":   "REQUIRED_TOTP",
-					})
-					return
-				}
-				validMFA, step := VerifyTOTPCode(dbUser.MFASecret, mfaCode, time.Now())
-				if !validMFA {
-					h.LogAudit(req.UserID, "LOGIN_MFA_FAILED", req.UserID, "Invalid MFA TOTP code", c.ClientIP())
+			validMFA, step := VerifyTOTPCode(dbUser.MFASecret, mfaCode, time.Now())
+			if !validMFA {
+				h.LogAudit(req.UserID, "LOGIN_MFA_FAILED", req.UserID, "Invalid MFA TOTP code", c.ClientIP())
+				c.JSON(http.StatusUnauthorized, gin.H{
+					"error":        "Invalid MFA code",
+					"message":      "Kode OTP / Authenticator tidak valid.",
+					"mfa_required": true,
+					"mfa_channel":  MFAChannelTOTP,
+				})
+				return
+			}
+			if h.rdb != nil {
+				usedKey := fmt.Sprintf("mfa_used:%s:%d", req.UserID, step)
+				fresh, setErr := h.rdb.SetNX(c.Request.Context(), usedKey, "1", 90*time.Second).Result()
+				if setErr == nil && !fresh {
 					c.JSON(http.StatusUnauthorized, gin.H{
-						"error":        "Invalid MFA code",
-						"message":      "Kode OTP / Authenticator tidak valid.",
+						"error":        "MFA code already used",
+						"message":      "Kode OTP sudah dipakai. Tunggu kode berikutnya.",
 						"mfa_required": true,
+						"mfa_channel":  MFAChannelTOTP,
 					})
 					return
 				}
-				if h.rdb != nil {
-					usedKey := fmt.Sprintf("mfa_used:%s:%d", req.UserID, step)
-					fresh, setErr := h.rdb.SetNX(c.Request.Context(), usedKey, "1", 90*time.Second).Result()
-					if setErr == nil && !fresh {
-						c.JSON(http.StatusUnauthorized, gin.H{
-							"error":        "MFA code already used",
-							"message":      "Kode OTP sudah dipakai. Tunggu kode berikutnya.",
-							"mfa_required": true,
-						})
-						return
-					}
-				}
-				mfaStatus = "VERIFIED"
-			} else if policy.EnforceMFA {
-				mfaStatus = "ENROLLMENT_REQUIRED"
-				mfaEnrollmentRequired = true
 			}
-
-			token, _, _, expiresInSec, err := h.issueSessionTokenWithScope(c.Request.Context(), req.UserID, role, policy, mfaEnrollmentRequired)
-			if err != nil {
-				fmt.Printf("[AUTH] SECURITY FATAL: %v. Refusing to sign token.\n", err)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "Server security misconfiguration. Contact administrator."})
+			mfaStatus = "VERIFIED"
+		} else {
+			dest := userMFADestination(dbUser, activeChannel)
+			masked := MaskDestination(activeChannel, dest)
+			label := ChannelDisplayLabel(activeChannel)
+			if dest == "" {
+				c.JSON(http.StatusServiceUnavailable, gin.H{
+					"error":        "MFA destination missing",
+					"message":      fmt.Sprintf("Tujuan OTP 2FA (%s) belum terdaftar pada akun ini. Hubungi administrator.", label),
+					"mfa_required": true,
+					"mfa_channel":  activeChannel,
+				})
+				return
+			}
+			if mfaCode == "" {
+				sentMasked, sendErr := h.issueAndSendOTP(c.Request.Context(), req.UserID, "login", activeChannel, dest)
+				if errors.Is(sendErr, ErrOTPCooldown) {
+					c.JSON(http.StatusForbidden, gin.H{
+						"error":                  "MFA code required",
+						"message":                fmt.Sprintf("Kode OTP sudah dikirim sebelumnya ke %s (%s). Masukkan kode atau tunggu 30 detik untuk kirim ulang.", label, sentMasked),
+						"mfa_required":           true,
+						"mfa_channel":            activeChannel,
+						"mfa_destination_masked": sentMasked,
+						"mfa_can_resend":         true,
+						"mfa_status":             "REQUIRED_OTP",
+					})
+					return
+				}
+				if sendErr != nil {
+					h.LogAudit(req.UserID, "LOGIN_MFA_SEND_FAILED", req.UserID, sendErr.Error(), c.ClientIP())
+					c.JSON(http.StatusForbidden, gin.H{
+						"error":                  "MFA OTP delivery failed",
+						"message":                fmt.Sprintf("Gagal mengirim kode OTP ke %s (%s): %v", label, masked, sendErr),
+						"mfa_required":           true,
+						"mfa_channel":            activeChannel,
+						"mfa_destination_masked": masked,
+						"mfa_can_resend":         true,
+						"mfa_delivery_failed":    true,
+						"mfa_status":             "DELIVERY_FAILED",
+					})
+					return
+				}
+				h.LogAudit(req.UserID, "LOGIN_MFA_OTP_SENT", req.UserID, fmt.Sprintf("Login OTP sent via %s to %s", activeChannel, sentMasked), c.ClientIP())
+				c.JSON(http.StatusForbidden, gin.H{
+					"error":                  "MFA code required",
+					"message":                fmt.Sprintf("Kode OTP 6-digit telah dikirim ke %s (%s). Berlaku 5 menit.", label, sentMasked),
+					"mfa_required":           true,
+					"mfa_channel":            activeChannel,
+					"mfa_destination_masked": sentMasked,
+					"mfa_can_resend":         true,
+					"mfa_status":             "REQUIRED_OTP",
+				})
 				return
 			}
 
-			if mfaEnrollmentRequired {
-				h.LogAudit(req.UserID, "MFA_ENROLLMENT_TOKEN_ISSUED", req.UserID, "Issued scoped MFA enrollment-only session", c.ClientIP())
-			} else {
-				// Do NOT overwrite rbac_users.api_token on login so persistent agent API keys remain intact.
-				h.LogAudit(req.UserID, "LOGIN", req.UserID, "User login successful", c.ClientIP())
+			_, validOTP, errMsg := h.verifyAndConsumeOTP(c.Request.Context(), req.UserID, "login", activeChannel, mfaCode)
+			if !validOTP {
+				h.LogAudit(req.UserID, "LOGIN_MFA_FAILED", req.UserID, "Invalid login OTP ("+activeChannel+"): "+errMsg, c.ClientIP())
+				c.JSON(http.StatusUnauthorized, gin.H{
+					"error":                  "Invalid MFA code",
+					"message":                errMsg,
+					"mfa_required":           true,
+					"mfa_channel":            activeChannel,
+					"mfa_destination_masked": masked,
+					"mfa_can_resend":         true,
+				})
+				return
 			}
-
-			c.JSON(http.StatusOK, gin.H{
-				"token":                   token,
-				"token_type":              "Bearer",
-				"expires_in":              expiresInSec,
-				"user_id":                 req.UserID,
-				"role":                    role,
-				"mfa_status":              mfaStatus,
-				"mfa_enrollment_required": mfaEnrollmentRequired,
-			})
-			return
+			mfaStatus = "VERIFIED"
 		}
+	} else if policy.EnforceMFA {
+		mfaStatus = "ENROLLMENT_REQUIRED"
+		mfaEnrollmentRequired = true
 	}
 
-	c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+	token, _, _, expiresInSec, err := h.issueSessionTokenWithScope(c.Request.Context(), req.UserID, role, policy, mfaEnrollmentRequired)
+	if err != nil {
+		fmt.Printf("[AUTH] SECURITY FATAL: %v. Refusing to sign token.\n", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Server security misconfiguration. Contact administrator."})
+		return
+	}
+
+	if mfaEnrollmentRequired {
+		h.LogAudit(req.UserID, "MFA_ENROLLMENT_TOKEN_ISSUED", req.UserID, "Issued scoped MFA enrollment-only session", c.ClientIP())
+	} else {
+		// Do NOT overwrite rbac_users.api_token on login so persistent agent API keys remain intact.
+		h.LogAudit(req.UserID, "LOGIN", req.UserID, "User login successful", c.ClientIP())
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"token":                   token,
+		"token_type":              "Bearer",
+		"expires_in":              expiresInSec,
+		"user_id":                 req.UserID,
+		"role":                    role,
+		"mfa_status":              mfaStatus,
+		"mfa_channel":             activeChannel,
+		"mfa_enrollment_required": mfaEnrollmentRequired,
+	})
+}
+
+func (h *Handler) SendLoginOTP(c *gin.Context) {
+	var req struct {
+		UserID   string `json:"user_id" binding:"required"`
+		Password string `json:"password" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Username dan password wajib diisi"})
+		return
+	}
+	req.UserID = strings.TrimSpace(req.UserID)
+
+	dbUser, _, ok := h.authenticateUserCredentials(req.UserID, req.Password)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		return
+	}
+	if !userHasMFAEnabled(dbUser) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Akun ini belum mengaktifkan 2FA"})
+		return
+	}
+
+	activeChannel := effectiveMFAChannel(dbUser)
+	if activeChannel == MFAChannelTOTP {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":       "TOTP mode active",
+			"message":     "Akun ini menggunakan Authenticator App (TOTP) offline; buka aplikasi Authenticator Anda untuk melihat kode 6-digit.",
+			"mfa_channel": MFAChannelTOTP,
+		})
+		return
+	}
+
+	dest := userMFADestination(dbUser, activeChannel)
+	if dest == "" {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":       "MFA destination missing",
+			"message":     fmt.Sprintf("Tujuan OTP %s belum terdaftar pada akun ini.", ChannelDisplayLabel(activeChannel)),
+			"mfa_channel": activeChannel,
+		})
+		return
+	}
+
+	masked, err := h.issueAndSendOTP(c.Request.Context(), req.UserID, "login", activeChannel, dest)
+	if errors.Is(err, ErrOTPCooldown) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error":                  "Cooldown active",
+			"message":                fmt.Sprintf("Tunggu 30 detik sebelum mengirim ulang OTP ke %s.", masked),
+			"mfa_channel":            activeChannel,
+			"mfa_destination_masked": masked,
+		})
+		return
+	}
+	if errors.Is(err, ErrOTPProviderNotConfigured) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":       "OTP provider not configured",
+			"message":     err.Error(),
+			"mfa_channel": activeChannel,
+		})
+		return
+	}
+	if err != nil {
+		h.LogAudit(req.UserID, "LOGIN_MFA_SEND_FAILED", req.UserID, err.Error(), c.ClientIP())
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":       "OTP delivery failed",
+			"message":     err.Error(),
+			"mfa_channel": activeChannel,
+		})
+		return
+	}
+
+	h.LogAudit(req.UserID, "LOGIN_MFA_OTP_SENT", req.UserID, fmt.Sprintf("Resent login OTP via %s to %s", activeChannel, masked), c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{
+		"status":                 "SUCCESS",
+		"success":                true,
+		"mfa_channel":            activeChannel,
+		"mfa_destination_masked": masked,
+		"expires_in":             otpTTLSeconds,
+		"message":                fmt.Sprintf("Kode OTP baru telah dikirim ke %s (%s).", ChannelDisplayLabel(activeChannel), masked),
+	})
 }
 
 func (h *Handler) Refresh(c *gin.Context) {
@@ -711,7 +909,12 @@ func (h *Handler) Verify(c *gin.Context) {
 
 	displayName := ""
 	avatar := ""
+	email := ""
+	phoneNumber := ""
+	telegramChatID := ""
 	mfaEnabled := false
+	mfaChannel := MFAChannelTOTP
+	mfaDestMasked := ""
 	permsMap := map[string]bool{}
 	if isAdminRole(role) {
 		permsMap["all"] = true
@@ -721,7 +924,14 @@ func (h *Handler) Verify(c *gin.Context) {
 		if err := h.db.Table("rbac_users").Where("username = ?", user).First(&dbUser).Error; err == nil {
 			displayName = dbUser.DisplayName
 			avatar = dbUser.Avatar
-			mfaEnabled = strings.TrimSpace(dbUser.MFASecret) != ""
+			email = dbUser.Email
+			phoneNumber = dbUser.PhoneNumber
+			telegramChatID = dbUser.TelegramChatID
+			mfaEnabled = userHasMFAEnabled(dbUser)
+			mfaChannel = effectiveMFAChannel(dbUser)
+			if mfaEnabled && mfaChannel != MFAChannelTOTP {
+				mfaDestMasked = MaskDestination(mfaChannel, userMFADestination(dbUser, mfaChannel))
+			}
 		}
 		var rawPerms []byte
 		if err := h.db.Table("rbac_policies").Where("role_name = ?", strings.ToLower(strings.TrimSpace(role))).Select("permissions").Row().Scan(&rawPerms); err == nil && len(rawPerms) > 0 {
@@ -748,9 +958,15 @@ func (h *Handler) Verify(c *gin.Context) {
 		"expires_at":              expiresAt,
 		"display_name":            displayName,
 		"avatar":                  avatar,
+		"email":                   email,
+		"phone_number":            phoneNumber,
+		"telegram_chat_id":        telegramChatID,
 		"mfa_enabled":             mfaEnabled,
+		"mfa_channel":             mfaChannel,
+		"mfa_destination_masked":  mfaDestMasked,
 		"mfa_enforced":            policy.EnforceMFA,
 		"mfa_enrollment_required": mfaEnrollOnly,
+		"available_channels":      GetAvailableMFAChannels(),
 		"session_timeout_minutes": policy.SessionTimeoutMinutes,
 		"permissions":             permsMap,
 	})
@@ -764,15 +980,33 @@ func (h *Handler) GetMFAStatus(c *gin.Context) {
 	}
 	policy := h.getRoleSessionPolicy(role)
 	mfaEnabled := false
+	mfaChannel := MFAChannelTOTP
+	mfaDestMasked := ""
+	email := ""
+	phoneNumber := ""
+	telegramChatID := ""
 	if h.db != nil {
 		var dbUser RBACUser
-		if err := h.db.Table("rbac_users").Select("mfa_secret").Where("username = ?", user).First(&dbUser).Error; err == nil {
-			mfaEnabled = strings.TrimSpace(dbUser.MFASecret) != ""
+		if err := h.db.Table("rbac_users").Where("username = ?", user).First(&dbUser).Error; err == nil {
+			mfaEnabled = userHasMFAEnabled(dbUser)
+			mfaChannel = effectiveMFAChannel(dbUser)
+			email = dbUser.Email
+			phoneNumber = dbUser.PhoneNumber
+			telegramChatID = dbUser.TelegramChatID
+			if mfaEnabled && mfaChannel != MFAChannelTOTP {
+				mfaDestMasked = MaskDestination(mfaChannel, userMFADestination(dbUser, mfaChannel))
+			}
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"mfa_enabled":   mfaEnabled,
-		"role_enforced": policy.EnforceMFA,
+		"mfa_enabled":            mfaEnabled,
+		"mfa_channel":            mfaChannel,
+		"mfa_destination_masked": mfaDestMasked,
+		"email":                  email,
+		"phone_number":           phoneNumber,
+		"telegram_chat_id":       telegramChatID,
+		"role_enforced":          policy.EnforceMFA,
+		"available_channels":     GetAvailableMFAChannels(),
 	})
 }
 
@@ -782,22 +1016,148 @@ func (h *Handler) SetupMFA(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
 	}
-	secret, err := GenerateTOTPSecret()
+	var req struct {
+		Channel string `json:"channel"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	channel, err := NormalizeMFAChannel(req.Channel)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate MFA secret"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if h.rdb != nil {
-		if err := h.rdb.Set(c.Request.Context(), "mfa_pending:"+user, secret, 10*time.Minute).Err(); err != nil {
+
+	var dbUser RBACUser
+	if h.db != nil {
+		_ = h.db.Table("rbac_users").Where("username = ?", user).First(&dbUser).Error
+	}
+
+	resp := gin.H{
+		"status":             "SUCCESS",
+		"channel":            channel,
+		"email":              dbUser.Email,
+		"phone_number":       dbUser.PhoneNumber,
+		"telegram_chat_id":   dbUser.TelegramChatID,
+		"available_channels": GetAvailableMFAChannels(),
+	}
+
+	if channel == MFAChannelTOTP {
+		secret, sErr := GenerateTOTPSecret()
+		if sErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate MFA secret"})
+			return
+		}
+		if h.rdb != nil {
+			if rErr := h.rdb.Set(c.Request.Context(), "mfa_pending:"+user, secret, 10*time.Minute).Err(); rErr != nil {
+				h.mfaPending.Store(user, secret)
+			}
+		} else {
 			h.mfaPending.Store(user, secret)
 		}
-	} else {
-		h.mfaPending.Store(user, secret)
+		resp["secret"] = secret
+		resp["otpauth_url"] = BuildOTPAuthURI("NOC-IT-AI", user, secret)
 	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) SendMFAOTP(c *gin.Context) {
+	user, _ := currentUserAndRole(c)
+	if user == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	var req struct {
+		Channel     string `json:"channel"`
+		Destination string `json:"destination"`
+		Purpose     string `json:"purpose"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Payload pengiriman OTP tidak valid"})
+		return
+	}
+
+	purpose := strings.ToLower(strings.TrimSpace(req.Purpose))
+	if purpose == "" {
+		purpose = "enroll"
+	}
+	if purpose != "enroll" && purpose != "disable" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Purpose OTP harus 'enroll' atau 'disable'"})
+		return
+	}
+
+	var dbUser RBACUser
+	if h.db != nil {
+		if err := h.db.Table("rbac_users").Where("username = ?", user).First(&dbUser).Error; err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "User not found"})
+			return
+		}
+	}
+
+	var channel, cleanDest string
+	var chErr error
+	if purpose == "disable" {
+		channel = effectiveMFAChannel(dbUser)
+		if channel == MFAChannelTOTP {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Akun menggunakan TOTP Authenticator; ambil kode 6-digit dari aplikasi Authenticator Anda."})
+			return
+		}
+		cleanDest = userMFADestination(dbUser, channel)
+		if cleanDest == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Tujuan OTP 2FA aktif tidak ditemukan pada akun"})
+			return
+		}
+	} else {
+		channel, chErr = NormalizeMFAChannel(req.Channel)
+		if chErr != nil || channel == MFAChannelTOTP {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Pilih metode pengiriman OTP: 'email', 'phone', atau 'telegram'"})
+			return
+		}
+		rawDest := strings.TrimSpace(req.Destination)
+		if rawDest == "" && h.db != nil {
+			rawDest = userMFADestination(dbUser, channel)
+		}
+		cleanDest, chErr = ValidateChannelDestination(channel, rawDest)
+		if chErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": chErr.Error()})
+			return
+		}
+	}
+
+	masked, err := h.issueAndSendOTP(c.Request.Context(), user, purpose, channel, cleanDest)
+	if errors.Is(err, ErrOTPCooldown) {
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"error":              "Cooldown active",
+			"message":            fmt.Sprintf("Kode OTP sudah dikirim. Tunggu 30 detik sebelum mengirim ulang ke %s.", masked),
+			"channel":            channel,
+			"destination_masked": masked,
+		})
+		return
+	}
+	if errors.Is(err, ErrOTPProviderNotConfigured) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":   "OTP provider not configured",
+			"message": err.Error(),
+			"channel": channel,
+		})
+		return
+	}
+	if err != nil {
+		h.LogAudit(user, "MFA_OTP_SEND_FAILED", user, fmt.Sprintf("Failed sending %s OTP via %s: %v", purpose, channel, err), c.ClientIP())
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":   "OTP delivery failed",
+			"message": err.Error(),
+			"channel": channel,
+		})
+		return
+	}
+
+	h.LogAudit(user, "MFA_OTP_SENT", user, fmt.Sprintf("Sent %s OTP via %s to %s", purpose, channel, masked), c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{
-		"status":      "SUCCESS",
-		"secret":      secret,
-		"otpauth_url": BuildOTPAuthURI("NOC-IT-AI", user, secret),
+		"status":             "SUCCESS",
+		"success":            true,
+		"channel":            channel,
+		"destination_masked": masked,
+		"expires_in":         otpTTLSeconds,
+		"message":            fmt.Sprintf("Kode OTP 6-digit telah dikirim ke %s (%s). Berlaku 5 menit.", ChannelDisplayLabel(channel), masked),
 	})
 }
 
@@ -808,11 +1168,18 @@ func (h *Handler) EnableMFA(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Code     string `json:"code" binding:"required"`
-		Password string `json:"password" binding:"required"`
+		Channel     string `json:"channel"`
+		Destination string `json:"destination"`
+		Code        string `json:"code" binding:"required"`
+		Password    string `json:"password" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Password and 6-digit MFA code are required"})
+		return
+	}
+	channel, chErr := NormalizeMFAChannel(req.Channel)
+	if chErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": chErr.Error()})
 		return
 	}
 
@@ -831,46 +1198,86 @@ func (h *Handler) EnableMFA(c *gin.Context) {
 		}
 	}
 
-	var pendingSecret string
-	if h.rdb != nil {
-		if val, err := h.rdb.Get(c.Request.Context(), "mfa_pending:"+user).Result(); err == nil {
-			pendingSecret = val
-		}
+	updates := map[string]interface{}{
+		"mfa_enabled": true,
+		"mfa_channel": channel,
 	}
-	if pendingSecret == "" {
-		if val, ok := h.mfaPending.Load(user); ok {
-			pendingSecret, _ = val.(string)
-		}
-	}
-	if pendingSecret == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Tidak ada setup MFA tertunda. Klik Setup 2FA terlebih dahulu."})
-		return
-	}
+	var verifiedDest string
 
-	valid, _ := VerifyTOTPCode(pendingSecret, req.Code, time.Now())
-	if !valid {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Kode TOTP tidak valid atau kedaluwarsa"})
-		return
+	if channel == MFAChannelTOTP {
+		var pendingSecret string
+		if h.rdb != nil {
+			if val, err := h.rdb.Get(c.Request.Context(), "mfa_pending:"+user).Result(); err == nil {
+				pendingSecret = val
+			}
+		}
+		if pendingSecret == "" {
+			if val, ok := h.mfaPending.Load(user); ok {
+				pendingSecret, _ = val.(string)
+			}
+		}
+		if pendingSecret == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Tidak ada setup MFA tertunda. Klik Setup 2FA terlebih dahulu."})
+			return
+		}
+
+		valid, _ := VerifyTOTPCode(pendingSecret, req.Code, time.Now())
+		if !valid {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Kode TOTP tidak valid atau kedaluwarsa"})
+			return
+		}
+		updates["mfa_secret"] = pendingSecret
+	} else {
+		dest, okOTP, errMsg := h.verifyAndConsumeOTP(c.Request.Context(), user, "enroll", channel, req.Code)
+		if !okOTP {
+			c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
+			return
+		}
+		if strings.TrimSpace(req.Destination) != "" {
+			normReqDest, dErr := ValidateChannelDestination(channel, req.Destination)
+			if dErr != nil || normReqDest != dest {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "Tujuan Email/No. HP berubah setelah OTP dikirim. Silakan kirim ulang kode OTP baru."})
+				return
+			}
+		}
+		verifiedDest = dest
+		updates["mfa_secret"] = ""
+		switch channel {
+		case MFAChannelEmail:
+			updates["email"] = dest
+		case MFAChannelPhone:
+			updates["phone_number"] = dest
+		case MFAChannelTelegram:
+			updates["telegram_chat_id"] = dest
+		}
 	}
 
 	if h.db != nil {
-		if err := h.db.Table("rbac_users").Where("username = ?", user).Update("mfa_secret", pendingSecret).Error; err != nil {
+		if err := h.db.Table("rbac_users").Where("username = ?", user).Updates(updates).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 	}
-	if h.rdb != nil {
-		_ = h.rdb.Del(c.Request.Context(), "mfa_pending:"+user).Err()
+	if channel == MFAChannelTOTP {
+		if h.rdb != nil {
+			_ = h.rdb.Del(c.Request.Context(), "mfa_pending:"+user).Err()
+		}
+		h.mfaPending.Delete(user)
 	}
-	h.mfaPending.Delete(user)
 	h.revokeUserSessions(c.Request.Context(), user)
-	h.LogAudit(user, "MFA_ENABLED", user, "Two-Factor Authentication (TOTP) activated", c.ClientIP())
+	auditMsg := fmt.Sprintf("Two-Factor Authentication (%s) activated", strings.ToUpper(channel))
+	if verifiedDest != "" {
+		auditMsg += " for " + MaskDestination(channel, verifiedDest)
+	}
+	h.LogAudit(user, "MFA_ENABLED", user, auditMsg, c.ClientIP())
 
 	resp := gin.H{
-		"status":      "SUCCESS",
-		"success":     true,
-		"mfa_enabled": true,
-		"message":     "2FA (TOTP) berhasil diaktifkan.",
+		"status":                 "SUCCESS",
+		"success":                true,
+		"mfa_enabled":            true,
+		"mfa_channel":            channel,
+		"mfa_destination_masked": MaskDestination(channel, verifiedDest),
+		"message":                fmt.Sprintf("2FA (%s) berhasil diaktifkan.", ChannelDisplayLabel(channel)),
 	}
 	if role != "" {
 		policy := h.getRoleSessionPolicy(role)
@@ -913,19 +1320,31 @@ func (h *Handler) DisableMFA(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Password tidak valid"})
 			return
 		}
-		if strings.TrimSpace(dbUser.MFASecret) != "" {
-			if valid, _ := VerifyTOTPCode(dbUser.MFASecret, req.Code, time.Now()); !valid {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Kode TOTP saat ini wajib valid untuk menonaktifkan 2FA"})
-				return
+		activeCh := effectiveMFAChannel(dbUser)
+		if userHasMFAEnabled(dbUser) {
+			if activeCh == MFAChannelTOTP || strings.TrimSpace(dbUser.MFASecret) != "" {
+				if valid, _ := VerifyTOTPCode(dbUser.MFASecret, req.Code, time.Now()); !valid {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "Kode TOTP saat ini wajib valid untuk menonaktifkan 2FA"})
+					return
+				}
+			} else {
+				if _, okOTP, errMsg := h.verifyAndConsumeOTP(c.Request.Context(), user, "disable", activeCh, req.Code); !okOTP {
+					c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
+					return
+				}
 			}
 		}
-		if err := h.db.Table("rbac_users").Where("username = ?", user).Update("mfa_secret", "").Error; err != nil {
+		if err := h.db.Table("rbac_users").Where("username = ?", user).Updates(map[string]interface{}{
+			"mfa_secret":  "",
+			"mfa_enabled": false,
+			"mfa_channel": MFAChannelTOTP,
+		}).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 	}
-	h.LogAudit(user, "MFA_DISABLED", user, "Two-Factor Authentication (TOTP) disabled", c.ClientIP())
-	c.JSON(http.StatusOK, gin.H{"status": "SUCCESS", "success": true, "message": "2FA (TOTP) berhasil dinonaktifkan."})
+	h.LogAudit(user, "MFA_DISABLED", user, "Two-Factor Authentication disabled", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{"status": "SUCCESS", "success": true, "message": "2FA berhasil dinonaktifkan."})
 }
 
 func (h *Handler) GetRoles(c *gin.Context) {
@@ -1143,7 +1562,8 @@ func (h *Handler) GetUsers(c *gin.Context) {
 	}
 	for i := range users {
 		users[i].Password = ""
-		users[i].MFAEnabled = strings.TrimSpace(users[i].MFASecret) != ""
+		users[i].MFAEnabled = userHasMFAEnabled(users[i])
+		users[i].MFAChannel = effectiveMFAChannel(users[i])
 		users[i].MFASecret = ""
 		if users[i].Username != currentUser {
 			users[i].APIToken = ""
@@ -1407,12 +1827,15 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	}
 
 	var req struct {
-		DisplayName *string `json:"display_name"`
-		Username    string  `json:"username"`
-		OldPassword string  `json:"old_password"`
-		NewPassword string  `json:"new_password"`
-		Avatar      *string `json:"avatar"`
-		APIToken    string  `json:"api_token"`
+		DisplayName    *string `json:"display_name"`
+		Username       string  `json:"username"`
+		OldPassword    string  `json:"old_password"`
+		NewPassword    string  `json:"new_password"`
+		Avatar         *string `json:"avatar"`
+		Email          *string `json:"email"`
+		PhoneNumber    *string `json:"phone_number"`
+		TelegramChatID *string `json:"telegram_chat_id"`
+		APIToken       string  `json:"api_token"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
@@ -1434,6 +1857,8 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 	auditDetails := []string{}
 	targetUsername := dbUser.Username
 	rotateSession := false
+	activeCh := effectiveMFAChannel(dbUser)
+	mfaActive := userHasMFAEnabled(dbUser)
 
 	verifyOldPassword := func() bool {
 		return req.OldPassword != "" && strings.HasPrefix(dbUser.Password, "$2") && bcrypt.CompareHashAndPassword([]byte(dbUser.Password), []byte(req.OldPassword)) == nil
@@ -1453,6 +1878,45 @@ func (h *Handler) UpdateProfile(c *gin.Context) {
 			updates["avatar"] = av
 			auditDetails = append(auditDetails, "Avatar updated")
 		}
+	}
+
+	updateContactField := func(col, label, rawNew, curVal, mfaChannel string) bool {
+		trimmed := strings.TrimSpace(rawNew)
+		var normNew string
+		if trimmed != "" {
+			var vErr error
+			normNew, vErr = ValidateChannelDestination(mfaChannel, trimmed)
+			if vErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": vErr.Error()})
+				return false
+			}
+		}
+		if normNew == strings.TrimSpace(curVal) {
+			return true
+		}
+		if mfaActive && activeCh == mfaChannel {
+			if normNew == "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Tidak dapat mengosongkan %s karena sedang aktif digunakan untuk OTP 2FA.", label)})
+				return false
+			}
+			if !verifyOldPassword() {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Password lama wajib diisi untuk mengubah %s yang terhubung ke 2FA.", label)})
+				return false
+			}
+		}
+		updates[col] = normNew
+		auditDetails = append(auditDetails, label+" updated")
+		return true
+	}
+
+	if req.Email != nil && !updateContactField("email", "Email", *req.Email, dbUser.Email, MFAChannelEmail) {
+		return
+	}
+	if req.PhoneNumber != nil && !updateContactField("phone_number", "Phone Number", *req.PhoneNumber, dbUser.PhoneNumber, MFAChannelPhone) {
+		return
+	}
+	if req.TelegramChatID != nil && !updateContactField("telegram_chat_id", "Telegram Chat ID", *req.TelegramChatID, dbUser.TelegramChatID, MFAChannelTelegram) {
+		return
 	}
 
 	if req.APIToken != "" && req.APIToken != dbUser.APIToken {

@@ -872,9 +872,15 @@ Object.assign(window.Panels, {
         const usernameEl = document.getElementById('prof-username');
         const displayEl = document.getElementById('prof-displayname');
         const avatarEl = document.getElementById('prof-avatar');
+        const emailEl = document.getElementById('prof-email');
+        const phoneEl = document.getElementById('prof-phone');
+        const tgEl = document.getElementById('prof-telegram-chat-id');
         const apiTokenEl = document.getElementById('prof-apitoken');
 
         this._loadedUsername = v.user_id || '';
+        this._loadedEmail = v.email || '';
+        this._loadedPhone = v.phone_number || '';
+        this._loadedTelegramChatId = v.telegram_chat_id || '';
         this._loadedApiToken = '';
         if (usernameEl) {
           usernameEl.value = v.user_id || '';
@@ -882,6 +888,9 @@ Object.assign(window.Panels, {
         }
         if (displayEl) displayEl.value = v.display_name || '';
         if (avatarEl) avatarEl.value = v.avatar || '';
+        if (emailEl) emailEl.value = v.email || '';
+        if (phoneEl) phoneEl.value = v.phone_number || '';
+        if (tgEl) tgEl.value = v.telegram_chat_id || '';
         if (apiTokenEl) apiTokenEl.value = '';
 
         // Populate token only if administrator can read /api/rbac/users safely
@@ -902,7 +911,29 @@ Object.assign(window.Panels, {
       }
     },
 
-    _renderMfaUi(mfaEnabled, roleEnforced) {
+    _mfaChannelDisplay(ch) {
+      const c = String(ch || 'totp').toLowerCase();
+      if (c === 'email') return 'Email (SMTP)';
+      if (c === 'phone') return 'No. HP / WhatsApp';
+      if (c === 'telegram') return 'Telegram Bot';
+      return 'Authenticator (TOTP)';
+    },
+
+    _renderMfaUi(mfaEnabledOrObj, roleEnforcedArg) {
+      const info = (mfaEnabledOrObj && typeof mfaEnabledOrObj === 'object')
+        ? mfaEnabledOrObj
+        : { mfa_enabled: Boolean(mfaEnabledOrObj), role_enforced: Boolean(roleEnforcedArg) };
+
+      const mfaEnabled = Boolean(info.mfa_enabled);
+      const roleEnforced = Boolean(info.role_enforced || info.mfa_enforced);
+      const activeCh = String(info.mfa_channel || 'totp').toLowerCase();
+      const maskedDest = info.mfa_destination_masked || '';
+      this._activeMfaChannel = activeCh;
+      this._activeMfaDestMasked = maskedDest;
+      if (info.available_channels) {
+        this._availableMfaChannels = info.available_channels;
+      }
+
       const badge = document.getElementById('prof-mfa-badge');
       const setupBtn = document.getElementById('prof-mfa-setup-btn');
       const disableToggleBtn = document.getElementById('prof-mfa-disable-toggle-btn');
@@ -912,7 +943,8 @@ Object.assign(window.Panels, {
       if (badge) {
         if (mfaEnabled) {
           badge.className = 'tag tag-green';
-          badge.textContent = roleEnforced ? '🔒 2FA Aktif (Wajib Role Policy)' : '🔒 2FA Aktif';
+          const chSuffix = ' (' + activeCh.toUpperCase() + (maskedDest ? ' • ' + maskedDest : '') + ')';
+          badge.textContent = '🔒 2FA Aktif' + chSuffix + (roleEnforced ? ' · Wajib Policy' : '');
         } else if (roleEnforced) {
           badge.className = 'tag tag-orange';
           badge.textContent = '⚠️ Belum Aktif (Wajib Role Policy)';
@@ -935,20 +967,107 @@ Object.assign(window.Panels, {
     async loadMfaStatus(fallbackVerify) {
       const resp = await this._request('/api/auth/mfa/status');
       if (resp.ok && resp.data) {
-        this._renderMfaUi(Boolean(resp.data.mfa_enabled), Boolean(resp.data.role_enforced));
+        if (typeof resp.data.email === 'string') this._loadedEmail = resp.data.email;
+        if (typeof resp.data.phone_number === 'string') this._loadedPhone = resp.data.phone_number;
+        if (typeof resp.data.telegram_chat_id === 'string') this._loadedTelegramChatId = resp.data.telegram_chat_id;
+        this._renderMfaUi(resp.data);
         return;
       }
       if (fallbackVerify) {
-        this._renderMfaUi(Boolean(fallbackVerify.mfa_enabled), Boolean(fallbackVerify.mfa_enforced));
+        this._renderMfaUi(fallbackVerify);
+      }
+    },
+
+    async selectMfaChannel(ch, skipFetch) {
+      const channel = String(ch || 'email').toLowerCase();
+      this._selectedMfaChannel = channel;
+
+      document.querySelectorAll('.prof-mfa-ch-btn').forEach(btn => {
+        const isSel = btn.getAttribute('data-mfa-ch') === channel;
+        btn.classList.toggle('btn-primary', isSel);
+        btn.classList.toggle('btn-ghost', !isSel);
+      });
+
+      const otpBox = document.getElementById('prof-mfa-otp-box');
+      const totpBox = document.getElementById('prof-mfa-totp-box');
+      const destLabel = document.getElementById('prof-mfa-dest-label');
+      const destEl = document.getElementById('prof-mfa-destination');
+      const statusEl = document.getElementById('prof-mfa-provider-status');
+      const sentHint = document.getElementById('prof-mfa-otp-sent-hint');
+      if (sentHint) { sentHint.style.display = 'none'; sentHint.textContent = ''; }
+
+      if (channel === 'totp') {
+        if (otpBox) otpBox.style.display = 'none';
+        if (totpBox) totpBox.style.display = 'block';
+        const secEl = document.getElementById('prof-mfa-secret');
+        if (!skipFetch && (!secEl || !secEl.value)) {
+          const resp = await this._request('/api/auth/mfa/setup', {
+            method: 'POST',
+            body: JSON.stringify({ channel: 'totp' })
+          });
+          if (resp.ok && resp.data && resp.data.secret) {
+            if (secEl) secEl.value = resp.data.secret || '';
+            const uriEl = document.getElementById('prof-mfa-uri');
+            if (uriEl) uriEl.value = resp.data.otpauth_url || '';
+          } else {
+            Notify.toast('⚠️ Gagal Setup TOTP', this._extractError(resp, 'Gagal membuat secret TOTP'), 'warn', 4000);
+          }
+        }
+        return;
+      }
+
+      if (otpBox) otpBox.style.display = 'block';
+      if (totpBox) totpBox.style.display = 'none';
+
+      let presetVal = '';
+      if (channel === 'email') {
+        if (destLabel) destLabel.textContent = 'Alamat Email Tujuan OTP';
+        if (destEl) destEl.placeholder = 'operator@perusahaan.com';
+        presetVal = (document.getElementById('prof-email')?.value || this._loadedEmail || '').trim();
+      } else if (channel === 'phone') {
+        if (destLabel) destLabel.textContent = 'Nomor HP / WhatsApp Tujuan OTP';
+        if (destEl) destEl.placeholder = '+628123456789 atau 08123456789';
+        presetVal = (document.getElementById('prof-phone')?.value || this._loadedPhone || '').trim();
+      } else if (channel === 'telegram') {
+        if (destLabel) destLabel.textContent = 'Telegram Chat ID Tujuan OTP';
+        if (destEl) destEl.placeholder = 'Chat ID angka (misal 123456789)';
+        presetVal = (document.getElementById('prof-telegram-chat-id')?.value || this._loadedTelegramChatId || '').trim();
+      }
+      if (destEl) destEl.value = presetVal;
+
+      const avail = (this._availableMfaChannels && this._availableMfaChannels[channel]) === true;
+      if (statusEl) {
+        if (avail) {
+          statusEl.style.color = 'var(--green)';
+          statusEl.textContent = '✅ Provider ' + this._mfaChannelDisplay(channel) + ' siap. Masukkan tujuan di bawah lalu klik Kirim Kode OTP.';
+        } else {
+          statusEl.style.color = 'var(--orange2)';
+          if (channel === 'email') {
+            statusEl.textContent = '⚠️ SMTP Email belum dikonfigurasi di .env server (wajib SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM). Anda tetap dapat memilih Telegram Bot atau TOTP jika sudah aktif.';
+          } else if (channel === 'phone') {
+            statusEl.textContent = '⚠️ Gateway WhatsApp/SMS belum dikonfigurasi di .env server (wajib WHATSAPP_API_URL & WHATSAPP_API_TOKEN).';
+          } else {
+            statusEl.textContent = '⚠️ TELEGRAM_BOT_TOKEN belum dikonfigurasi di .env server.';
+          }
+        }
       }
     },
 
     async setupMfa() {
-      const resp = await this._request('/api/auth/mfa/setup', { method: 'POST' });
-      if (!resp.ok || !resp.data || !resp.data.secret) {
-        Notify.toast('⚠️ Gagal Setup 2FA', this._extractError(resp, 'Gagal memulai setup TOTP 2FA'), 'warn', 4000);
+      const ch = this._selectedMfaChannel || 'email';
+      const resp = await this._request('/api/auth/mfa/setup', {
+        method: 'POST',
+        body: JSON.stringify({ channel: ch })
+      });
+      if (!resp.ok || !resp.data) {
+        Notify.toast('⚠️ Gagal Setup 2FA', this._extractError(resp, 'Gagal memulai setup 2FA'), 'warn', 4000);
         return;
       }
+      if (resp.data.available_channels) this._availableMfaChannels = resp.data.available_channels;
+      if (typeof resp.data.email === 'string' && resp.data.email) this._loadedEmail = resp.data.email;
+      if (typeof resp.data.phone_number === 'string' && resp.data.phone_number) this._loadedPhone = resp.data.phone_number;
+      if (typeof resp.data.telegram_chat_id === 'string' && resp.data.telegram_chat_id) this._loadedTelegramChatId = resp.data.telegram_chat_id;
+
       const secEl = document.getElementById('prof-mfa-secret');
       const uriEl = document.getElementById('prof-mfa-uri');
       const codeEl = document.getElementById('prof-mfa-enable-code');
@@ -962,7 +1081,86 @@ Object.assign(window.Panels, {
       if (pwEl) pwEl.value = '';
       if (disablePanel) disablePanel.style.display = 'none';
       if (setupPanel) setupPanel.style.display = 'block';
-      Notify.toast('🔐 Setup 2FA', 'Secret key 2FA siap. Masukkan kode OTP dari Authenticator app.', 'info', 3500);
+      await this.selectMfaChannel(ch, ch === 'totp' && Boolean(resp.data.secret));
+    },
+
+    _startOtpButtonCooldown(btnEl, defaultLabel) {
+      if (!btnEl) return;
+      let sec = 30;
+      btnEl.disabled = true;
+      btnEl.textContent = defaultLabel + ' (' + sec + 's)';
+      const iv = setInterval(() => {
+        sec -= 1;
+        if (sec <= 0 || !document.body.contains(btnEl)) {
+          clearInterval(iv);
+          btnEl.disabled = false;
+          btnEl.textContent = defaultLabel;
+        } else {
+          btnEl.textContent = defaultLabel + ' (' + sec + 's)';
+        }
+      }, 1000);
+    },
+
+    async sendEnrollOtp() {
+      const channel = this._selectedMfaChannel || 'email';
+      if (channel === 'totp') {
+        Notify.toast('ℹ️ Info', 'Untuk metode TOTP, ambil kode langsung dari Authenticator app.', 'info', 3000);
+        return;
+      }
+      const destination = (document.getElementById('prof-mfa-destination')?.value || '').trim();
+      if (!destination) {
+        Notify.toast('⚠️ Validasi', 'Isi alamat Email, Nomor HP, atau Chat ID Telegram tujuan terlebih dahulu.', 'warn', 3500);
+        return;
+      }
+      const btnEl = document.getElementById('prof-mfa-send-otp-btn');
+      const sentHint = document.getElementById('prof-mfa-otp-sent-hint');
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'Mengirim...';
+      }
+      const resp = await this._request('/api/auth/mfa/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({ channel, destination, purpose: 'enroll' })
+      });
+      if (resp.ok && resp.data && resp.data.success) {
+        const msg = resp.data.message || ('Kode OTP terkirim ke ' + (resp.data.destination_masked || destination));
+        Notify.toast('📨 OTP Terkirim', msg, 'ok', 4500);
+        if (sentHint) {
+          sentHint.style.display = 'block';
+          sentHint.textContent = '✅ ' + msg;
+        }
+        this._startOtpButtonCooldown(btnEl, '📨 Kirim Kode OTP');
+        document.getElementById('prof-mfa-enable-code')?.focus();
+      } else {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = '📨 Kirim Kode OTP';
+        }
+        if (sentHint) sentHint.style.display = 'none';
+        Notify.toast('⚠️ Gagal Kirim OTP', this._extractError(resp, 'Gagal mengirim kode OTP'), 'warn', 5500);
+      }
+    },
+
+    async sendDisableOtp() {
+      const btnEl = document.getElementById('prof-mfa-send-disable-otp-btn');
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'Mengirim...';
+      }
+      const resp = await this._request('/api/auth/mfa/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({ purpose: 'disable' })
+      });
+      if (resp.ok && resp.data && resp.data.success) {
+        Notify.toast('📨 OTP Terkirim', resp.data.message || 'Kode OTP penonaktifan telah dikirim.', 'ok', 4000);
+        this._startOtpButtonCooldown(btnEl, '📨 Kirim OTP Penonaktifan');
+      } else {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = '📨 Kirim OTP Penonaktifan';
+        }
+        Notify.toast('⚠️ Gagal Kirim OTP', this._extractError(resp, 'Gagal mengirim OTP penonaktifan'), 'warn', 4500);
+      }
     },
 
     cancelSetupMfa() {
@@ -971,14 +1169,18 @@ Object.assign(window.Panels, {
       const uriEl = document.getElementById('prof-mfa-uri');
       const codeEl = document.getElementById('prof-mfa-enable-code');
       const pwEl = document.getElementById('prof-mfa-enable-password');
+      const sentHint = document.getElementById('prof-mfa-otp-sent-hint');
       if (setupPanel) setupPanel.style.display = 'none';
       if (secEl) secEl.value = '';
       if (uriEl) uriEl.value = '';
       if (codeEl) codeEl.value = '';
       if (pwEl) pwEl.value = '';
+      if (sentHint) { sentHint.style.display = 'none'; sentHint.textContent = ''; }
     },
 
     async enableMfa() {
+      const channel = this._selectedMfaChannel || 'totp';
+      const destination = channel === 'totp' ? '' : (document.getElementById('prof-mfa-destination')?.value || '').trim();
       const code = (document.getElementById('prof-mfa-enable-code')?.value || '').trim();
       const password = document.getElementById('prof-mfa-enable-password')?.value || '';
       if (!code || !password) {
@@ -988,7 +1190,7 @@ Object.assign(window.Panels, {
 
       const resp = await this._request('/api/auth/mfa/enable', {
         method: 'POST',
-        body: JSON.stringify({ code, password })
+        body: JSON.stringify({ channel, destination, code, password })
       });
       if (this._isMutationSuccess(resp)) {
         const newToken = (resp && resp.data && resp.data.token) || (resp && resp.token);
@@ -1000,9 +1202,9 @@ Object.assign(window.Panels, {
         window.__mfaEnrollmentLocked = false;
         const lockBanner = document.getElementById('mfa-enrollment-lock-banner');
         if (lockBanner) lockBanner.remove();
-        Notify.toast('✅ 2FA Aktif', 'Two-Factor Authentication berhasil diaktifkan. Menghubungkan ulang WebSocket...', 'ok', 3500);
+        Notify.toast('✅ 2FA Aktif', '2FA (' + this._mfaChannelDisplay(channel) + ') berhasil diaktifkan. Menghubungkan ulang WebSocket...', 'ok', 3500);
         this.cancelSetupMfa();
-        await this.loadMfaStatus();
+        await this.loadMyProfile();
         if (window.WSService && typeof window.WSService.reconnect === 'function') {
           window.WSService.reconnect();
         }
@@ -1017,10 +1219,23 @@ Object.assign(window.Panels, {
     toggleDisableMfaPanel(show) {
       const disablePanel = document.getElementById('prof-mfa-disable-panel');
       const setupPanel = document.getElementById('prof-mfa-setup-panel');
+      const otpRow = document.getElementById('prof-mfa-disable-otp-row');
+      const otpHint = document.getElementById('prof-mfa-disable-hint');
       const pwEl = document.getElementById('prof-mfa-disable-password');
       const codeEl = document.getElementById('prof-mfa-disable-code');
       if (pwEl) pwEl.value = '';
       if (codeEl) codeEl.value = '';
+      if (otpRow) {
+        const ch = this._activeMfaChannel || 'totp';
+        if (ch !== 'totp') {
+          otpRow.style.display = 'flex';
+          if (otpHint) {
+            otpHint.textContent = 'Kirim kode OTP konfirmasi ke ' + this._mfaChannelDisplay(ch) + (this._activeMfaDestMasked ? ' (' + this._activeMfaDestMasked + ')' : '') + '.';
+          }
+        } else {
+          otpRow.style.display = 'none';
+        }
+      }
       if (show && setupPanel) setupPanel.style.display = 'none';
       if (disablePanel) disablePanel.style.display = show ? 'block' : 'none';
     },
@@ -1051,6 +1266,9 @@ Object.assign(window.Panels, {
       const displayName = (document.getElementById('prof-displayname')?.value || '').trim();
       const username = (usernameEl?.value || '').trim();
       const avatar = (document.getElementById('prof-avatar')?.value || '').trim();
+      const email = (document.getElementById('prof-email')?.value || '').trim();
+      const phoneNumber = (document.getElementById('prof-phone')?.value || '').trim();
+      const telegramChatId = (document.getElementById('prof-telegram-chat-id')?.value || '').trim();
       const oldPassword = document.getElementById('prof-oldpassword')?.value || '';
       const newPassword = document.getElementById('prof-newpassword')?.value || '';
       const apiTokenInput = document.getElementById('prof-apitoken');
@@ -1081,6 +1299,9 @@ Object.assign(window.Panels, {
             display_name: displayName,
             username: username,
             avatar: avatar,
+            email: email,
+            phone_number: phoneNumber,
+            telegram_chat_id: telegramChatId,
             old_password: oldPassword,
             new_password: newPassword,
             api_token: isChangingApiToken ? apiTokenRaw : ''
