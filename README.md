@@ -170,20 +170,81 @@ make up
 
 ---
 
-## 📁 Struktur Direktori Utama (Atomic Design)
+## 📁 Struktur Direktori Lengkap (Atomic Design)
 
 ```text
 AI-NOC-ITSM/
-├── 01_tampilan_web/               # Frontend Atomic Design (tokens, atoms, molecules, organisms, templates, modules, services, aset, rakit_tampilan.sh)
-├── 02_program_siap_jalan_apps/    # Entrypoint aplikasi Go & klien (server portal, ingestion, secure relay, agen Windows/Linux, launcher, bot Telegram, ekstensi browser)
-├── 03_logika_server_go/           # Domain logic Go terstruktur Atomic (atoms keamanan, molecules koneksi, organisms fitur, templates API/middleware)
-├── 04_otak_ai_python/             # Mesin AI Python (Supervisor, Consensus, Temporal Engine, RAG 2.0, Verifier, JARVIS Voice, auto_generated_sops)
-├── 05_infrastruktur_dan_database/ # Docker Compose, Nginx, NATS/Redis/Kafka config, n8n workflows, ai_config, & migrasi SQL
-├── 06_alat_bantu_operasional/     # Skrip deploy/ORR gate, backup/restore, dan distribusi agen
-├── 07_pengujian_kualitas_tests/   # Suite pengujian terpusat (tes_unit_fungsi, tes_integrasi_antar_bagian, tes_alur_lengkap_e2e, data_contoh_pengujian)
-├── 08_dokumentasi_dan_sop/        # SOP Vault resmi, laporan audit keamanan, serta panduan & diagram arsitektur
-├── Makefile                       # Orkestrasi setup, build binary server/agen, up/down Docker, dan pengujian
-└── LICENSE                        # Lisensi perangkat lunak enterprise
+├── 01_tampilan_web/                           # Frontend Atomic Design (UI Web & Aset Offline)
+│   ├── 1_aturan_warna_dan_gaya_tokens/        # Design tokens: CSS variables, warna, tipografi, animasi
+│   ├── 2_elemen_dasar_atoms/                  # Komponen dasar: toast, status badge JARVIS, text sanitizer
+│   ├── 3_gabungan_elemen_molecules/           # Gabungan elemen: grafik, modal, KPI cards, pemilih OTP, tabel ekspor
+│   ├── 4_komponen_besar_organisms/            # Komponen kompleks: topbar, sidebar, peta RCA, obrolan NOC, hologram 3D
+│   ├── 5_kerangka_halaman_templates/          # Kerangka halaman HTML (head, layout login & dashboard)
+│   ├── 6_halaman_fitur_modules/               # 6 modul fitur: ringkasan, perangkat, insiden, AI/suara, RBAC, stream
+│   ├── 7_kurir_data_services/                 # API client, WebSocket, & state management frontend
+│   ├── 8_aset_gambar_suara_offline/           # Logo, model 3D, pustaka JS offline, suara, laporan postmortem
+│   ├── hasil_web_siap_pakai/                  # Output HTML terkompilasi (portal.html, index.html)
+│   └── rakit_tampilan.sh                      # Skrip perakitan template & modul frontend
+│
+├── 02_program_siap_jalan_apps/                # Entrypoint Aplikasi Siap Jalan (Server & Endpoint Agents)
+│   ├── agen_installer/                        # Skrip & konfigurasi InnoSetup installer Windows
+│   ├── agen_linux_endpoint/                   # Agen endpoint Linux, tray UI, & paket .deb
+│   ├── agen_updater/                          # Layanan auto-updater agen endpoint
+│   ├── agen_windows_collectors/               # Kolektor telemetri khusus Windows (WMI, Spooler, EventLog)
+│   ├── agen_windows_endpoint/                 # Agen endpoint Windows, probes, & edge watcher
+│   ├── aplikasi_peluncur_launcher/            # Launcher service untuk orkestrasi proses lokal
+│   ├── bot_notifikasi_telegram/               # Bot Telegram untuk notifikasi & OTP operator
+│   ├── ekstensi_browser/                      # Ekstensi browser untuk monitoring & akses cepat NOC
+│   ├── paket_siap_sebar_dist/                 # Paket distribusi siap sebar (installer & binary klien)
+│   ├── server_penerima_data_ingestion/        # Entrypoint Go Ingestion Server berkecepatan tinggi
+│   ├── server_penghubung_aman/                # Entrypoint Go Secure Relay
+│   └── server_portal_web/                     # Entrypoint Go Portal Dashboard Server
+│
+├── 03_logika_server_go/                       # Domain Logic Go (Backend Atomic Design)
+│   ├── 1_aturan_dan_keamanan_atoms/           # agentkey, config, gateway, logger, otacrypto, security
+│   ├── 2_koneksi_layanan_molecules/           # core, database, hardening, ldap, notification, services
+│   ├── 3_fitur_utama_organisms/               # ai, armada_perangkat_dan_printer, autentikasi_dan_otp, collector,
+│   │                                          # discovery, manajemen_insiden, obrolan_operator_dan_klien,
+│   │                                          # pengawas_dan_pengetahuan, scheduler
+│   └── 4_pintu_api_dan_satpam_templates/      # ingestion, middleware, server, websocket
+│
+├── 04_otak_ai_python/                         # Mesin AI Python (Cognitive, Governance, RAG & Voice)
+│   ├── 1_aturan_dan_validasi_atoms/           # client, compatibility, contracts, provenance, schemas, workflow_registry
+│   ├── 2_penghubung_ai_molecules/             # adapters, ai_kernel, control_plane, core, health, integration,
+│   │                                          # repositories, resilience, runtime, security, shared, telemetry, tools
+│   ├── 3_fitur_ai_organisms/                  # analisis_akar_masalah_rca, asisten_suara_jarvis, pembelajaran_mandiri,
+│   │                                          # pencarian_pengetahuan_rag, pengawas_aturan_dan_hakim_ai
+│   ├── 4_jalur_layanan_templates/             # api, daemons, routers, services, supervisor
+│   ├── auto_generated_sops/                   # Canonical SOPs & memori episodik hasil pembelajaran AI
+│   └── dpo_datasets/                          # Dataset Direct Preference Optimization (RLIF)
+│
+├── 05_infrastruktur_dan_database/             # Infrastruktur Kontainer, Broker, Config & Migrasi DB
+│   ├── alur_otomatisasi_n8n/                  # Workflow GitOps n8n
+│   ├── config_ai_dan_portal/                  # ai_config, knowledge_imports, & data konfigurasi
+│   ├── pengaman_gerbang_nginx/                # Konfigurasi Nginx reverse proxy, hardening, & sertifikat TLS
+│   ├── pengaturan_broker_dan_cache/           # Konfigurasi NATS, NATS Cluster, Redis, & pgAdmin
+│   ├── pengaturan_kontainer_docker/           # docker-compose.yml & Dockerfile layanan
+│   └── riwayat_migrasi_database/              # Skema init SQL, migrasi legacy, & seed_production_playbooks.sql
+│
+├── 06_alat_bantu_operasional/                 # Perkakas Operasional, Deployment & Pemulihan
+│   ├── distribusi_agen/                        # Skrip push & distribusi agen ke armada perangkat
+│   ├── skrip_backup_dan_pulihkan/             # Skrip backup & disaster recovery database/vault
+│   └── skrip_deploy_dan_pengecekan/           # bootstrap.sh, deployment_gate.py (ORR 1–8), & validasi runtime
+│
+├── 07_pengujian_kualitas_tests/               # Suite Pengujian Kualitas Terpusat
+│   ├── data_contoh_pengujian/                 # Fixture & data contoh uji (termasuk mock SOP vault)
+│   ├── tes_unit_fungsi/                       # Unit test per fungsi/modul
+│   ├── tes_integrasi_antar_bagian/            # Integration test antar komponen & broker
+│   └── tes_alur_lengkap_e2e/                  # End-to-end & milestone verification tests
+│
+├── 08_dokumentasi_dan_sop/                    # Dokumentasi Enterprise & SOP Vault Resmi
+│   ├── daftar_sop_resmi/                      # 11_RUNBOOK, obsidian_vault, & SOP_VAULT resmi
+│   ├── laporan_audit_keamanan/                # Laporan audit keamanan, runtime validation, & bukti hardening
+│   └── panduan_dan_diagram/                   # PRD, arsitektur sistem, desain database, API, & diagram
+│
+├── .agents/                                   # Aturan tata kelola AI (AGENTS.md — Rule #6 Axiom)
+├── Makefile                                   # Orkestrasi setup, build binary server/agen, up/down Docker, & test
+└── LICENSE                                    # Lisensi perangkat lunak enterprise
 ```
 
 ---
