@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IT Helpdesk - Self-Service Portal</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
+  <link rel="alternate icon" href="/static/favicon.ico?v=2">
+  <link rel="stylesheet" href="/static/css/6_module_selfservice_portal.css">
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <h1>IT Support <span>Self-Service</span> Portal</h1>
+    <div class="status-badge">
+      <span class="dot dot-green"></span>
+      IT Systems Operational
+    </div>
+  </header>
+
+  <div class="main-grid">
+    <div class="chat-card">
+      <div class="chat-header">
+        <img src="/static/jarvis_avatar.png" alt="Bot AI">
+        <div>
+          <div class="chat-header-title">AI Guru - IT Expert</div>
+          <div class="chat-header-subtitle">Self-Service Advisory Assistant</div>
+        </div>
+      </div>
+
+      <div class="chat-area" id="chat-area">
+        <div class="bubble ai-bubble">
+          Halo! Saya adalah <strong>AI Guru</strong>, asisten IT pintar Anda. 
+          Apakah ada kendala koneksi, printer, atau sistem kantor lainnya yang dapat saya bantu diagnosa?
+        </div>
+        <div class="typing" id="typing">AI Guru sedang menganalisa...</div>
+      </div>
+
+      <div class="input-row">
+        <input type="text" id="user-input" class="text-input" placeholder="Tuliskan kendala Anda di sini (contoh: printer paper jam)..." onkeydown="if(event.key==='Enter') sendMessage()">
+        <button class="send-btn" onclick="sendMessage()">Kirim</button>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="side-panel">
+        <h3>Layanan Kantor</h3>
+        <div class="service-row">
+          <span>Jaringan Internet (Wi-Fi)</span>
+          <span class="dot dot-green"></span>
+        </div>
+        <div class="service-row">
+          <span>Printer Kasir (USB)</span>
+          <span class="dot dot-green"></span>
+        </div>
+        <div class="service-row">
+          <span>Mesin POS (Kasir)</span>
+          <span class="dot dot-green"></span>
+        </div>
+        <div class="service-row">
+          <span>Database Server</span>
+          <span class="dot dot-green"></span>
+        </div>
+      </div>
+
+      <div class="side-panel side-panel-grow">
+        <h3>SOP Cepat Mandiri</h3>
+        <div class="sop-list">
+          <div>
+            <strong>🖨️ Printer Paper Jam:</strong><br>
+            Buka cover penutup printer, keluarkan kertas yang menyumbat secara perlahan, tutup cover, dan tekan tombol resume.
+          </div>
+          <div>
+            <strong>🌐 Koneksi Wi-Fi Lambat:</strong><br>
+            Matikan sementara Wi-Fi pada perangkat Anda selama 10 detik, lalu hubungkan kembali. Jika berlanjut, hubungi admin IT.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/components/organisms/o-portal-chat.js"></script>
+</body>
+</html>

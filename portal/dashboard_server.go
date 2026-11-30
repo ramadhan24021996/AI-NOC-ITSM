@@ -161,30 +161,16 @@ func runPortal() error {
 	startRLOFDecayWorker(context.Background(), dbConn)
 	startAgentHeartbeatWorker(context.Background(), dbConn)
 
-	// Resolve directories — auto-detect Docker container vs local dev environment
+	// Resolve frontend directories (canonical 01_tampilan_web/ or legacy fallback)
 	baseDir, err := os.Getwd()
 	if err != nil {
 		baseDir = "."
 	}
-
-	// Docker container: volumes are mounted as /app/static, /app/templates (no 'portal/' prefix)
-	// Local dev: paths are relative to repo root as portal/static, portal/templates
-	var staticDir, templatesDir, otaBinariesDir, audioDir, settingsFile string
-	if _, err := os.Stat(filepath.Join(baseDir, "static")); err == nil {
-		// Running in Docker container — flat mount layout
-		staticDir = filepath.Join(baseDir, "static")
-		templatesDir = filepath.Join(baseDir, "templates")
-		otaBinariesDir = filepath.Join(baseDir, "ota_binaries")
-		audioDir = filepath.Join(baseDir, "audio")
-		settingsFile = filepath.Join(baseDir, "remote_settings.json")
-	} else {
-		// Local dev — standard repo layout
-		staticDir = filepath.Join(baseDir, "portal/static")
-		templatesDir = filepath.Join(baseDir, "portal/templates")
-		otaBinariesDir = filepath.Join(baseDir, "portal/ota_binaries")
-		audioDir = filepath.Join(baseDir, "portal/audio")
-		settingsFile = filepath.Join(baseDir, "portal/settings.json")
-	}
+	wl := resolveWebLayout(baseDir)
+	templatesDir := wl.templatesDir
+	otaBinariesDir := wl.otaDir
+	audioDir := wl.audioDir
+	settingsFile := wl.settingsFile
 
 	// Gin Engine configuration
 	gin.SetMode(gin.ReleaseMode)
@@ -208,7 +194,13 @@ func runPortal() error {
 	})
 
 	// Static & Template Assets (disable directory listing on mutable/distribution directories [T-03])
-	r.Static("/static", staticDir)
+	if wl.isAtomic {
+		r.StaticFS("/web", gin.Dir(wl.webDir, false))
+		r.GET("/static/*filepath", wl.serveStaticAsset)
+		r.HEAD("/static/*filepath", wl.serveStaticAsset)
+	} else {
+		r.Static("/static", wl.staticDir)
+	}
 	r.StaticFS("/ota_binaries", gin.Dir(otaBinariesDir, false))
 	r.StaticFS("/audio", gin.Dir(audioDir, false))
 

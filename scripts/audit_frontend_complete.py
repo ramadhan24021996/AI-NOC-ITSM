@@ -13,11 +13,11 @@ import subprocess
 from html.parser import HTMLParser
 
 BASE_DIR = "/home/it-itsm/AI/incident-analysis"
-PORTAL_DIR = os.path.join(BASE_DIR, "portal")
-TEMPLATES_DIR = os.path.join(PORTAL_DIR, "templates")
-STATIC_DIR = os.path.join(PORTAL_DIR, "static")
-JS_DIR = os.path.join(STATIC_DIR, "js")
-CSS_DIR = os.path.join(STATIC_DIR, "css")
+WEB_DIR = os.path.join(BASE_DIR, "01_tampilan_web")
+TEMPLATES_DIR = os.path.join(WEB_DIR, "hasil_web_siap_pakai")
+STATIC_DIR = WEB_DIR
+JS_DIR = WEB_DIR
+CSS_DIR = WEB_DIR
 
 results = {
     "menus": {"total": 0, "valid": 0, "broken": [], "details": []},
@@ -34,15 +34,15 @@ print("=" * 80)
 print("1. COMPILING / CHECKING index.html ASSEMBLY")
 print("=" * 80)
 
-# Check assemble.sh
-assemble_sh = os.path.join(TEMPLATES_DIR, "assemble.sh")
+# Check rakit_tampilan.sh
+assemble_sh = os.path.join(WEB_DIR, "rakit_tampilan.sh")
 index_html = os.path.join(TEMPLATES_DIR, "index.html")
 
 if os.path.exists(assemble_sh):
-    res = subprocess.run(["bash", assemble_sh], cwd=TEMPLATES_DIR, capture_output=True, text=True)
-    print(f"assemble.sh output: {res.stdout.strip()}")
+    res = subprocess.run(["bash", assemble_sh], cwd=WEB_DIR, capture_output=True, text=True)
+    print(f"rakit_tampilan.sh output: {res.stdout.strip()}")
     if res.returncode != 0:
-        print(f"assemble.sh ERROR: {res.stderr}")
+        print(f"rakit_tampilan.sh ERROR: {res.stderr}")
 
 if os.path.exists(index_html):
     print(f"index.html exists: {os.path.getsize(index_html)} bytes")
@@ -61,7 +61,7 @@ results["panels"]["dom_panels"] = dom_panel_ids
 print(f"Found {len(dom_panel_ids)} DOM panels in index.html: {dom_panel_ids}")
 
 # Extract sidebar menus
-sidebar_html_path = os.path.join(TEMPLATES_DIR, "layouts", "sidebar.html")
+sidebar_html_path = os.path.join(WEB_DIR, "4_komponen_besar_organisms", "menu_samping_sidebar", "o-sidebar.html")
 with open(sidebar_html_path, "r", encoding="utf-8") as f:
     sidebar_content = f.read()
 
@@ -100,8 +100,8 @@ if results["menus"]["broken"]:
 if results["panels"]["missing_dom"]:
     print(f"WARNING: Nav.go targets missing DOM #p-...: {set(results['panels']['missing_dom'])}")
 
-# Check nav.js titles and subs
-nav_js_path = os.path.join(JS_DIR, "core", "nav.js")
+# Check o-nav-router.js titles and subs
+nav_js_path = os.path.join(WEB_DIR, "4_komponen_besar_organisms", "menu_samping_sidebar", "o-nav-router.js")
 with open(nav_js_path, "r", encoding="utf-8") as f:
     nav_js_content = f.read()
 
@@ -154,7 +154,7 @@ print("=" * 80)
 mojibake_pattern = re.compile(r'(?:Ã[\x80-\xbf]|â€[\x98-\x9f\x90-\x95]|â€”|â€“|Â©|Â®|Â°|Ã©|Ã¨|Ã¡|Ã±|Ã§|\ufffd)')
 
 files_to_scan = []
-for root, dirs, files in os.walk(PORTAL_DIR):
+for root, dirs, files in os.walk(WEB_DIR):
     for file in files:
         if file.endswith((".html", ".js", ".css", ".json", ".md")):
             files_to_scan.append(os.path.join(root, file))
@@ -289,7 +289,7 @@ print(f"Checked {len(css_files)} CSS files.")
 print(f"CSS syntax balance errors: {len(results['css_audit']['errors'])}")
 
 # Save results JSON
-with open("/home/it-itsm/AI/incident-analysis/artifacts/frontend_audit_report.json", "w", encoding="utf-8") as f:
+with open("/tmp/frontend_audit_report.json", "w", encoding="utf-8") as f:
     json_export = {
         "menus": results["menus"],
         "panels": {

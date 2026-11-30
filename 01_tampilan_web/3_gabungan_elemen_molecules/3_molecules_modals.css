@@ -1,0 +1,74 @@
+/* Atomic Layer: Molecules — Modal Overlays */
+    /* ======================================================
+   CRITICAL POPUP (MODAL)
+====================================================== */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .75);
+      z-index: 10000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+      animation: fadeIn .2s ease
+    }
+
+    .modal-overlay.hidden {
+      display: none
+    }
+
+    .modal {
+      background: var(--bg2);
+      border: 1px solid var(--bd2);
+      border-radius: var(--radius);
+      padding: 0;
+      min-width: 400px;
+      max-width: 600px;
+      width: 90%;
+      box-shadow: var(--shadow-lg);
+      animation: fadeIn .25s ease;
+      overflow: hidden
+    }
+
+    .modal-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--bd);
+      display: flex;
+      align-items: center;
+      gap: 10px
+    }
+
+    .modal-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--txt);
+      flex: 1
+    }
+
+    .modal-close {
+      background: none;
+      border: none;
+      color: var(--txt2);
+      cursor: pointer;
+      font-size: 18px;
+      padding: 2px;
+      transition: color .15s
+    }
+
+    .modal-close:hover {
+      color: var(--txt)
+    }
+
+    .modal-body {
+      padding: 16px
+    }
+
+    .modal-footer {
+      padding: 12px 16px;
+      border-top: 1px solid var(--bd);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px
+    }
+

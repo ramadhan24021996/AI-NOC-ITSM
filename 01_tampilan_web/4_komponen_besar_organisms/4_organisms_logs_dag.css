@@ -1,0 +1,156 @@
+/* Atomic Layer: Organisms — Live Log Streamer, Charts & DAG Containers */
+    /* ======================================================
+   LIVE LOG
+====================================================== */
+    .log-box {
+      background: rgba(0, 0, 0, .5);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius-sm);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      height: calc(100vh - 180px);
+      min-height: 450px;
+      overflow-y: auto;
+      color: var(--green);
+      line-height: 1.85;
+      padding: 4px 0;
+      position: relative
+    }
+
+    .log-box.paused {
+      border-color: rgba(245, 158, 11, .3);
+      background: rgba(0, 0, 0, .45)
+    }
+
+    .log-line {
+      display: flex;
+      gap: 8px;
+      padding: 1px 10px;
+      animation: fadeIn .2s ease;
+      cursor: default;
+      transition: background .1s
+    }
+
+    .log-line:hover {
+      background: rgba(255, 255, 255, .04)
+    }
+
+    .log-time {
+      color: var(--txt3);
+      flex-shrink: 0;
+      font-size: 9.5px
+    }
+
+    .log-src {
+      color: var(--purple2);
+      flex-shrink: 0;
+      min-width: 70px
+    }
+
+    .log-msg {
+      color: var(--green);
+    }
+
+    .log-msg.warn {
+      color: var(--orange2)
+    }
+
+    .log-msg.err {
+      color: var(--red2)
+    }
+
+    .log-msg.info {
+      color: var(--blue2)
+    }
+
+    .log-msg.debug {
+      color: var(--txt3)
+    }
+
+    .log-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--bd);
+      flex-wrap: wrap
+    }
+
+    .log-paused-banner {
+      position: absolute;
+      bottom: 6px;
+      right: 8px;
+      font-size: 9px;
+      background: rgba(245, 158, 11, .15);
+      color: var(--orange2);
+      border: 1px solid rgba(245, 158, 11, .3);
+      border-radius: 3px;
+      padding: 2px 7px;
+      pointer-events: none
+    }
+
+    /* ======================================================
+   CHART CONTAINERS
+====================================================== */
+    .chart-box {
+      position: relative;
+      padding: 4px
+    }
+
+    .chart-box canvas {
+      max-height: 200px
+    }
+
+    /* ======================================================
+   DAG
+====================================================== */
+    .dag-container {
+      background: rgba(0, 0, 0, .3);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius);
+      overflow: hidden;
+      position: relative;
+      cursor: grab
+    }
+
+    .dag-container:active {
+      cursor: grabbing
+    }
+
+    .dag-toolbar {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--bd);
+      display: flex;
+      align-items: center;
+      gap: 8px
+    }
+
+    .dag-svg-wrap {
+      overflow: hidden;
+      height: 320px;
+      position: relative
+    }
+
+    .dag-svg {
+      width: 100%;
+      height: 100%;
+      transition: none
+    }
+
+    .dag-node {
+      cursor: pointer;
+      transition: all .2s
+    }
+
+    .dag-node rect {
+      transition: all .2s
+    }
+
+    .dag-node:hover rect {
+      filter: brightness(1.2)
+    }
+
+    .dag-node.selected rect {
+      stroke-width: 2 !important
+    }
+

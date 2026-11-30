@@ -88,7 +88,7 @@ manifests/
 
 # --- Runtime & Test Reports ---
 tests/e2e/reports/
-portal/static/reports/
+01_tampilan_web/8_aset_gambar_suara_offline/laporan_postmortem/
 
 # --- Build & Release Binaries (Linux & Windows) ---
 dashboard_server

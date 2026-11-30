@@ -50,7 +50,7 @@ var publicExact = map[string]string{
 }
 
 // publicPrefixes: static assets only.
-var publicPrefixes = []string{"/static/"}
+var publicPrefixes = []string{"/static/", "/web/"}
 
 // deviceIngestExact are agent telemetry endpoints that are still unauthenticated.
 // TEMPORARY: closed by WS-3/WS-4 (per-device key + signature). Do not add entries.

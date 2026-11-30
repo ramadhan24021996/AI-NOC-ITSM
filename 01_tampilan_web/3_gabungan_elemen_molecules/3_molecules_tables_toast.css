@@ -1,0 +1,267 @@
+/* Atomic Layer: Molecules — Tables & Toast Notifications */
+    /* ======================================================
+   TABLES
+====================================================== */
+    .tbl-wrap {
+      overflow: auto;
+      max-height: 380px
+    }
+
+    .tbl-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--bd);
+      flex-wrap: wrap
+    }
+
+    .tbl-search {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--glass);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius-sm);
+      padding: 4px 8px;
+      flex: 1;
+      min-width: 120px
+    }
+
+    .tbl-search input {
+      flex: 1;
+      background: none;
+      border: none;
+      outline: none;
+      color: var(--txt);
+      font-size: 11px;
+      font-family: 'Inter', sans-serif;
+      min-width: 60px
+    }
+
+    .tbl-search input::placeholder {
+      color: var(--txt3)
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+      white-space: nowrap
+    }
+
+    thead th {
+      padding: 7px 10px;
+      text-align: left;
+      color: var(--txt2);
+      font-weight: 600;
+      font-size: 9.5px;
+      text-transform: uppercase;
+      letter-spacing: .7px;
+      border-bottom: 1px solid var(--bd);
+      background: var(--bg3);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      position: sticky;
+      top: 0;
+      z-index: 2
+    }
+
+    thead th:hover {
+      color: var(--txt);
+      background: var(--bg4)
+    }
+
+    thead th.sorted-asc::after {
+      content: ' ↑'
+    }
+
+    thead th.sorted-desc::after {
+      content: ' ↓'
+    }
+
+    tbody tr {
+      border-bottom: 1px solid rgba(255, 255, 255, .04);
+      transition: background .13s
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, .04)
+    }
+
+    tbody td {
+      padding: 7px 10px;
+      color: var(--txt)
+    }
+
+    tbody tr:last-child {
+      border: none
+    }
+
+    .tbl-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      border-top: 1px solid var(--bd);
+      font-size: 10.5px;
+      color: var(--txt2)
+    }
+
+    .tbl-pages {
+      display: flex;
+      align-items: center;
+      gap: 4px
+    }
+
+    .page-btn {
+      background: var(--glass);
+      border: 1px solid var(--bd);
+      color: var(--txt2);
+      padding: 3px 7px;
+      border-radius: 3px;
+      cursor: pointer;
+      font-size: 10px;
+      transition: all .15s;
+      font-family: 'Inter', sans-serif
+    }
+
+    .page-btn:hover {
+      background: var(--glass2);
+      color: var(--txt)
+    }
+
+    .page-btn.active {
+      background: rgba(59, 130, 246, .15);
+      color: var(--blue2);
+      border-color: rgba(59, 130, 246, .3)
+    }
+
+
+    /* ======================================================
+   NOTIFICATION TOAST
+====================================================== */
+    .toast-container {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none
+    }
+
+    .toast {
+      background: rgba(13, 20, 33, .97);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      min-width: 280px;
+      max-width: 380px;
+      pointer-events: all;
+      animation: slideIn .3s ease;
+      box-shadow: var(--shadow-lg);
+      display: flex;
+      gap: 10px;
+      align-items: flex-start
+    }
+
+    @keyframes slideIn {
+      from {
+        transform: translateX(100%);
+        opacity: 0
+      }
+
+      to {
+        transform: none;
+        opacity: 1
+      }
+    }
+
+    @keyframes slideOut {
+      to {
+        transform: translateX(110%);
+        opacity: 0
+      }
+    }
+
+    .toast.removing {
+      animation: slideOut .25s ease forwards
+    }
+
+    .toast-icon {
+      font-size: 16px;
+      flex-shrink: 0;
+      margin-top: 1px
+    }
+
+    .toast-content {
+      flex: 1;
+      min-width: 0
+    }
+
+    .toast-title {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--txt);
+      margin-bottom: 2px
+    }
+
+    .toast-body {
+      font-size: 10.5px;
+      color: var(--txt2);
+      line-height: 1.4
+    }
+
+    .toast-close {
+      background: none;
+      border: none;
+      color: var(--txt3);
+      cursor: pointer;
+      font-size: 13px;
+      padding: 0 2px;
+      flex-shrink: 0;
+      transition: color .15s
+    }
+
+    .toast-close:hover {
+      color: var(--txt)
+    }
+
+    .toast-progress {
+      height: 2px;
+      background: var(--bd2);
+      border-radius: 0 0 0 var(--radius-sm);
+      margin-top: 8px;
+      overflow: hidden
+    }
+
+    .toast-progress-bar {
+      height: 100%;
+      background: var(--toast-color, var(--blue));
+      border-radius: 2px;
+      transition: width linear
+    }
+
+    .toast.crit-toast {
+      border-color: rgba(239, 68, 68, .4);
+      border-left: 3px solid var(--red)
+    }
+
+    .toast.warn-toast {
+      border-color: rgba(245, 158, 11, .3);
+      border-left: 3px solid var(--orange)
+    }
+
+    .toast.ok-toast {
+      border-color: rgba(34, 197, 94, .3);
+      border-left: 3px solid var(--green)
+    }
+
+    .toast.info-toast {
+      border-color: rgba(59, 130, 246, .3);
+      border-left: 3px solid var(--blue)
+    }
+

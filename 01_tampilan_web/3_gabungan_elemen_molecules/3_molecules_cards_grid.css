@@ -1,0 +1,219 @@
+/* Atomic Layer: Molecules — KPI Cards, Panels Grid & Cards */
+    /* ======================================================
+   KPI CARDS
+====================================================== */
+    .kpi-row {
+      display: grid;
+      gap: 10px;
+      margin-bottom: 12px
+    }
+
+    .kpi-row-4 {
+      grid-template-columns: repeat(4, 1fr)
+    }
+
+    .kpi-row-3 {
+      grid-template-columns: repeat(3, 1fr)
+    }
+
+    .kpi-row-2 {
+      grid-template-columns: repeat(2, 1fr)
+    }
+
+    .kpi-card {
+      background: var(--glass);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius);
+      padding: 13px 14px;
+      position: relative;
+      overflow: hidden;
+      transition: all .2s;
+      cursor: default
+    }
+
+    .kpi-card:hover {
+      border-color: var(--bd2);
+      background: var(--glass2);
+      transform: translateY(-2px);
+      box-shadow: var(--shadow)
+    }
+
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--kpi-color, var(--blue))
+    }
+
+    .kpi-icon {
+      position: absolute;
+      right: 12px;
+      top: 11px;
+      font-size: 22px;
+      opacity: .12;
+      font-style: normal
+    }
+
+    .kpi-label {
+      font-size: 9.5px;
+      color: var(--txt2);
+      text-transform: uppercase;
+      letter-spacing: .7px;
+      margin-bottom: 4px;
+      font-weight: 600
+    }
+
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 800;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      color: var(--txt)
+    }
+
+    .kpi-sub {
+      font-size: 10px;
+      color: var(--txt2);
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 4px
+    }
+
+    .kpi-trend-up {
+      color: var(--green2)
+    }
+
+    .kpi-trend-dn {
+      color: var(--red2)
+    }
+
+    .kpi-trend-ne {
+      color: var(--txt2)
+    }
+
+    /* KPI color variants */
+    .kpi-gr {
+      --kpi-color: var(--green)
+    }
+
+    .kpi-rd {
+      --kpi-color: var(--red)
+    }
+
+    .kpi-or {
+      --kpi-color: var(--orange)
+    }
+
+    .kpi-pu {
+      --kpi-color: var(--purple)
+    }
+
+    .kpi-cy {
+      --kpi-color: var(--cyan)
+    }
+
+    .kpi-pk {
+      --kpi-color: var(--pink)
+    }
+
+    .kpi-bl {
+      --kpi-color: var(--blue)
+    }
+
+    /* ======================================================
+   GRID LAYOUTS
+====================================================== */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 12px;
+      margin-bottom: 12px
+    }
+
+    .grid-2-eq {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 12px
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 12px
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-bottom: 12px
+    }
+
+    .gov-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 12px;
+      margin-bottom: 16px
+    }
+
+    .grid-auto {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px
+    }
+
+    .mb-12 {
+      margin-bottom: 12px
+    }
+
+    /* ======================================================
+   CARDS
+====================================================== */
+    .card {
+      background: var(--glass);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius);
+      overflow: hidden;
+      transition: border-color .2s
+    }
+
+    .card:hover {
+      border-color: var(--bd2)
+    }
+
+    .card-header {
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--bd);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(255, 255, 255, .02);
+      flex-shrink: 0
+    }
+
+    .card-header h3 {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--txt);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap
+    }
+
+    .card-body {
+      padding: 12px 13px
+    }
+
+    .card-body-sm {
+      padding: 8px 11px
+    }
+

@@ -1,0 +1,165 @@
+  <!-- ============================================================ -->
+  <!-- JAVASCRIPT ENGINE — ATOMIC DESIGN + SERVICES + MODULES       -->
+  <!-- ============================================================ -->
+
+  <!-- ① SERVICES LAYER (lowest level, no UI dependency) -->
+  <script src="/static/js/services/utils.service.js"></script>
+  <script src="/static/js/services/api-interceptor.service.js"></script>
+
+  <!-- ② ATOMIC COMPONENTS — Atoms -->
+  <script src="/static/js/components/atoms/a-dom-purify.js"></script>
+  <script src="/static/js/components/atoms/a-toast.js"></script>
+  <script src="/static/js/components/atoms/a-jarvis-badges.js"></script>
+
+  <!-- ③ ATOMIC COMPONENTS — Molecules -->
+  <script src="/static/js/components/molecules/m-modal.js"></script>
+  <script src="/static/js/components/molecules/m-notify.js"></script>
+  <script src="/static/js/components/molecules/m-otp-channel.js"></script>
+  <script src="/static/js/components/molecules/m-ui-cards.js"></script>
+  <script src="/static/js/components/molecules/m-tables.js"></script>
+  <script src="/static/js/components/molecules/m-charts.js"></script>
+  <script src="/static/js/components/molecules/m-jarvis-cards.js"></script>
+
+  <!-- ④ TEMPLATES (theme, config globals) -->
+  <script src="/static/js/components/templates/t-theme-init.js"></script>
+  <script src="/static/js/components/templates/t-config-globals.js"></script>
+
+  <!-- ⑤ SERVICES LAYER (depends on molecules + config) -->
+  <script src="/static/js/services/ws.service.js"></script>
+  <script src="/static/js/services/data.service.js"></script>
+  <script src="/static/js/services/data-ops.service.js"></script>
+  <script src="/static/js/services/jarvis-duplex-voice.service.js"></script>
+  <script src="/static/js/services/jarvis-duplex-voice-audio.service.js"></script>
+  <script src="/static/js/services/jarvis-auto-mic.service.js"></script>
+  <script src="/static/js/services/jarvis-auto-mic-speech.service.js"></script>
+  <script src="/static/js/services/jarvis-auto-mic-query.service.js"></script>
+  <script src="/static/js/services/jarvis-auto-mic-tts.service.js"></script>
+
+  <!-- ⑥ ATOMIC COMPONENTS — Organisms -->
+  <script src="/static/js/components/organisms/o-login.js"></script>
+  <script src="/static/js/components/organisms/o-noc-chat.js"></script>
+  <script src="/static/js/components/organisms/o-noc-chat-cards.js"></script>
+  <script src="/static/js/components/organisms/o-noc-chat-messages.js"></script>
+  <script src="/static/js/components/organisms/o-noc-chat-actions.js"></script>
+  <script src="/static/js/components/organisms/o-noc-chat-events.js"></script>
+  <script src="/static/js/components/organisms/o-log-streamer.js"></script>
+  <script src="/static/js/components/organisms/o-log-streamer-actions.js"></script>
+  <script src="/static/js/components/organisms/o-unified-dag.js"></script>
+  <script src="/static/js/components/organisms/o-unified-dag-render.js"></script>
+  <script src="/static/js/components/organisms/o-dag-engine.js"></script>
+  <script src="/static/js/components/organisms/o-dag-engine-render.js"></script>
+  <script src="/static/js/components/organisms/o-global-topology.js"></script>
+  <script src="/static/js/components/organisms/o-global-topology-ai-nodes.js"></script>
+  <script src="/static/js/components/organisms/o-global-topology-ai-edges.js"></script>
+  <script src="/static/js/components/organisms/o-global-topology-render.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-motion.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-status.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-inspector-meta.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-inspector.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-nodes.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-edges-core.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-edges-gov.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-layout.js"></script>
+  <script src="/static/js/components/organisms/o-ai-live-flow-render.js"></script>
+  <script src="/static/js/components/organisms/o-decision-dag.js"></script>
+  <script src="/static/js/components/organisms/o-evidence-dag.js"></script>
+  <script src="/static/js/components/organisms/o-remote.js"></script>
+  <script src="/static/js/components/organisms/o-remote-launch.js"></script>
+  <script src="/static/js/components/organisms/o-remote-settings.js"></script>
+  <script src="/static/js/components/organisms/o-remote-settings-sites.js"></script>
+  <script src="/static/js/components/organisms/o-remote-settings-status.js"></script>
+  <script src="/static/js/components/organisms/o-remote-settings-devices.js"></script>
+  <script src="/static/js/components/organisms/o-sidebar-manager.js"></script>
+  <script src="/static/js/components/organisms/o-topbar-clock-badges.js"></script>
+  <script src="/static/js/components/organisms/o-jarvis-hologram-3d.js"></script>
+  <script src="/static/js/components/organisms/o-jarvis-hologram-3d-scene.js"></script>
+  <script src="/static/js/components/organisms/o-jarvis-hologram-3d-animate.js"></script>
+  <script src="/static/js/components/organisms/o-jarvis-workspace-ui.js"></script>
+  <script src="/static/js/components/organisms/o-nav-router.js"></script>
+
+  <!-- ⑦ DOMAIN MODULES LAYER -->
+  <!-- 1_overview -->
+  <script src="/static/js/modules/1_overview/dashboard-customizer.js"></script>
+  <script src="/static/js/modules/1_overview/storage-file-ops.js"></script>
+  <script src="/static/js/modules/1_overview/init.js"></script>
+  <script src="/static/js/modules/1_overview/overview.js"></script>
+  <script src="/static/js/modules/1_overview/overview-kpi.js"></script>
+  <script src="/static/js/modules/1_overview/overview-widgets.js"></script>
+  <script src="/static/js/modules/1_overview/storage.js"></script>
+  <script src="/static/js/modules/1_overview/logs.js"></script>
+  <script src="/static/js/modules/1_overview/activity.js"></script>
+  <script src="/static/js/modules/1_overview/activity-insights.js"></script>
+  <script src="/static/js/modules/1_overview/show-issue-detail.js"></script>
+  <script src="/static/js/modules/1_overview/exec-timeline.js"></script>
+  <script src="/static/js/modules/1_overview/exec-timeline-render.js"></script>
+  <script src="/static/js/modules/1_overview/exec-timeline-actions.js"></script>
+
+  <!-- 2_fleet_health -->
+  <script src="/static/js/modules/2_fleet_health/monitoring.js"></script>
+  <script src="/static/js/modules/2_fleet_health/server.js"></script>
+  <script src="/static/js/modules/2_fleet_health/pc-health.js"></script>
+  <script src="/static/js/modules/2_fleet_health/pc-health-detail-sections.js"></script>
+  <script src="/static/js/modules/2_fleet_health/pc-health-detail.js"></script>
+  <script src="/static/js/modules/2_fleet_health/show-device-diagnostics.js"></script>
+  <script src="/static/js/modules/2_fleet_health/printer.js"></script>
+  <script src="/static/js/modules/2_fleet_health/printer-mgr.js"></script>
+  <script src="/static/js/modules/2_fleet_health/printer-mgr-actions.js"></script>
+  <script src="/static/js/modules/2_fleet_health/fleet.js"></script>
+  <script src="/static/js/modules/2_fleet_health/fleet-tree.js"></script>
+  <script src="/static/js/modules/2_fleet_health/fleet-table.js"></script>
+  <script src="/static/js/modules/2_fleet_health/fleet-config.js"></script>
+  <script src="/static/js/modules/2_fleet_health/agent-health.js"></script>
+
+  <!-- 3_incident_rca -->
+  <script src="/static/js/modules/3_incident_rca/rca.js"></script>
+  <script src="/static/js/modules/3_incident_rca/unified-dag.js"></script>
+  <script src="/static/js/modules/3_incident_rca/incident.js"></script>
+  <script src="/static/js/modules/3_incident_rca/event-correlation.js"></script>
+
+  <!-- 4_ai_lifecycle -->
+  <script src="/static/js/modules/4_ai_lifecycle/jarvis-voice-dashboard.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/ai-panel.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/training.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/training-queue.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/training-actions.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/ai-decision-logs.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/ai-decision-logs-render.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/ai-decision-logs-modal.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/sop.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/playbooks.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/playbooks-tables.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/playbooks-actions.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/models.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/models-actions.js"></script>
+  <script src="/static/js/modules/4_ai_lifecycle/sprint-o-dashboard.js"></script>
+
+  <!-- 5_security_governance -->
+  <script src="/static/js/modules/5_security_governance/schema-validation.js"></script>
+  <script src="/static/js/modules/5_security_governance/learning-gate.js"></script>
+  <script src="/static/js/modules/5_security_governance/governance.js"></script>
+  <script src="/static/js/modules/5_security_governance/governance-chaos.js"></script>
+  <script src="/static/js/modules/5_security_governance/governance-approvals.js"></script>
+  <script src="/static/js/modules/5_security_governance/evidence.js"></script>
+  <script src="/static/js/modules/5_security_governance/evidence-render.js"></script>
+  <script src="/static/js/modules/5_security_governance/knowledge-graph.js"></script>
+  <script src="/static/js/modules/5_security_governance/rbac.js"></script>
+  <script src="/static/js/modules/5_security_governance/rbac-users.js"></script>
+  <script src="/static/js/modules/5_security_governance/rbac-templates-overrides.js"></script>
+  <script src="/static/js/modules/5_security_governance/rbac-profile-mfa.js"></script>
+  <script src="/static/js/modules/5_security_governance/rbac-mfa-actions.js"></script>
+  <script src="/static/js/modules/5_security_governance/rbac-session-audit.js"></script>
+  <script src="/static/js/modules/5_security_governance/security-policies.js"></script>
+  <script src="/static/js/modules/5_security_governance/security-policies-constraints.js"></script>
+  <script src="/static/js/modules/5_security_governance/approval-queue.js"></script>
+  <script src="/static/js/modules/5_security_governance/pending-verification.js"></script>
+  <script src="/static/js/modules/5_security_governance/rollback-history.js"></script>
+  <script src="/static/js/modules/5_security_governance/failed-actions.js"></script>
+  <script src="/static/js/modules/5_security_governance/knowledge-center.js"></script>
+
+  <!-- 6_telemetry_stream -->
+  <script src="/static/js/modules/6_telemetry_stream/runtime-monitor.js"></script>
+  <script src="/static/js/modules/6_telemetry_stream/smart-stream.js"></script>
+  <script src="/static/js/modules/6_telemetry_stream/smart-stream-render.js"></script>
+  <script src="/static/js/modules/6_telemetry_stream/nats-subjects.js"></script>
+  <script src="/static/js/modules/6_telemetry_stream/browser-monitoring.js"></script>

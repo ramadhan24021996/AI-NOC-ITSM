@@ -1,0 +1,172 @@
+/* Atomic Layer: Atoms — Tags, Badges & Progress Bars */
+    /* ======================================================
+   TAGS & BADGES
+====================================================== */
+    .tag {
+      padding: 2px 7px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      letter-spacing: .2px;
+      white-space: nowrap
+    }
+
+    .tag-green {
+      background: rgba(34, 197, 94, .12);
+      color: var(--green2);
+      border: 1px solid rgba(34, 197, 94, .2)
+    }
+
+    .tag-red {
+      background: rgba(239, 68, 68, .12);
+      color: var(--red2);
+      border: 1px solid rgba(239, 68, 68, .2)
+    }
+
+    .tag-orange {
+      background: rgba(245, 158, 11, .12);
+      color: var(--orange2);
+      border: 1px solid rgba(245, 158, 11, .2)
+    }
+
+    .tag-blue {
+      background: rgba(59, 130, 246, .12);
+      color: var(--blue2);
+      border: 1px solid rgba(59, 130, 246, .2)
+    }
+
+    .tag-purple {
+      background: rgba(168, 85, 247, .12);
+      color: var(--purple2);
+      border: 1px solid rgba(168, 85, 247, .2)
+    }
+
+    .tag-gray {
+      background: rgba(139, 148, 158, .1);
+      color: var(--txt2);
+      border: 1px solid var(--bd)
+    }
+
+    .tag-cyan {
+      background: rgba(6, 182, 212, .12);
+      color: var(--cyan2);
+      border: 1px solid rgba(6, 182, 212, .2)
+    }
+
+    .sev-crit {
+      background: rgba(239, 68, 68, .15);
+      color: var(--red2);
+      border: 1px solid rgba(239, 68, 68, .3);
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: .3px
+    }
+
+    .sev-high {
+      background: rgba(245, 158, 11, .15);
+      color: var(--orange2);
+      border: 1px solid rgba(245, 158, 11, .3);
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 700
+    }
+
+    .sev-med {
+      background: rgba(59, 130, 246, .15);
+      color: var(--blue2);
+      border: 1px solid rgba(59, 130, 246, .3);
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 700
+    }
+
+    .sev-low {
+      background: rgba(34, 197, 94, .12);
+      color: var(--green2);
+      border: 1px solid rgba(34, 197, 94, .2);
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 700
+    }
+
+    /* ======================================================
+   PROGRESS BARS
+====================================================== */
+    .pb-wrap {
+      margin: 4px 0
+    }
+
+    .pb-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: var(--txt2);
+      margin-bottom: 3px
+    }
+
+    .pb {
+      height: 5px;
+      background: rgba(255, 255, 255, .06);
+      border-radius: 3px;
+      overflow: hidden;
+      position: relative
+    }
+
+    .pb-fill {
+      height: 100%;
+      border-radius: 3px;
+      transition: width .6s cubic-bezier(.4, 0, .2, 1);
+      position: relative;
+      overflow: hidden
+    }
+
+    .pb-fill::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .2), transparent);
+      animation: shimmer 2s infinite
+    }
+
+    @keyframes shimmer {
+      0% {
+        transform: translateX(-100%)
+      }
+
+      100% {
+        transform: translateX(100%)
+      }
+    }
+
+    .pb-green {
+      background: linear-gradient(90deg, #16a34a, #22c55e)
+    }
+
+    .pb-orange {
+      background: linear-gradient(90deg, #d97706, #f59e0b)
+    }
+
+    .pb-red {
+      background: linear-gradient(90deg, #dc2626, #ef4444)
+    }
+
+    .pb-blue {
+      background: linear-gradient(90deg, #1d4ed8, #3b82f6)
+    }
+
+    .pb-purple {
+      background: linear-gradient(90deg, #7c3aed, #a855f7)
+    }
+
+    .pb-cyan {
+      background: linear-gradient(90deg, #0891b2, #06b6d4)
+    }
+

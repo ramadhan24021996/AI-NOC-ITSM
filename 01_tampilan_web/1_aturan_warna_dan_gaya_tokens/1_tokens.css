@@ -1,0 +1,166 @@
+/* Atomic Layer: Design Tokens, Theme Variables & Base Typography */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0
+    }
+
+    :root {
+      --bg: #060a12;
+      --bg2: #0d1421;
+      --bg3: #111827;
+      --bg4: #1a2234;
+      --bg5: #1f2b40;
+      --panel: var(--bg2);
+      --glass: rgba(255, 255, 255, 0.04);
+      --glass2: rgba(255, 255, 255, 0.07);
+      --glass3: rgba(255, 255, 255, 0.10);
+      --bd: rgba(255, 255, 255, 0.08);
+      --bd2: rgba(255, 255, 255, 0.13);
+      --bd3: rgba(255, 255, 255, 0.18);
+      --txt: #e8edf5;
+      --txt2: #8b9ab5;
+      --txt3: #4d5e7a;
+      --blue: #3b82f6;
+      --blue2: #60a5fa;
+      --blue3: #93c5fd;
+      --green: #22c55e;
+      --green2: #4ade80;
+      --red: #ef4444;
+      --red2: #f87171;
+      --orange: #f59e0b;
+      --orange2: #fbbf24;
+      --purple: #a855f7;
+      --purple2: #c084fc;
+      --cyan: #06b6d4;
+      --cyan2: #22d3ee;
+      --pink: #ec4899;
+      --pink2: #f472b6;
+      --sidebar-w: 245px;
+      --topbar-h: 54px;
+      --radius: 10px;
+      --radius-sm: 6px;
+      --radius-xs: 4px;
+      --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+      --shadow-lg: 0 8px 40px rgba(0, 0, 0, 0.6);
+    }
+
+    @keyframes n8n-live-dash {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+    .n8n-live-path {
+      stroke-dasharray: 6, 6 !important;
+      animation: n8n-live-dash 0.9s linear infinite !important;
+      filter: drop-shadow(0 0 5px rgba(56, 189, 248, 0.7)) !important;
+    }
+
+    @keyframes fadeIn {
+      from {
+        opacity: 0;
+        transform: translateY(4px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    body.light-mode {
+      --bg: #f8fafc;
+      --bg2: #ffffff;
+      --bg3: #f1f5f9;
+      --bg4: #e2e8f0;
+      --bg5: #cbd5e1;
+      --panel: var(--bg2);
+      --glass: rgba(0, 0, 0, 0.02);
+      --glass2: rgba(0, 0, 0, 0.04);
+      --glass3: rgba(0, 0, 0, 0.06);
+      --bd: rgba(0, 0, 0, 0.08);
+      --bd2: rgba(0, 0, 0, 0.12);
+      --bd3: rgba(0, 0, 0, 0.18);
+      --txt: #0f172a;
+      --txt2: #475569;
+      --txt3: #64748b;
+      --blue: #2563eb;
+      --blue2: #3b82f6;
+      --blue3: #1d4ed8;
+      --green: #16a34a;
+      --green2: #22c55e;
+      --red: #dc2626;
+      --red2: #ef4444;
+      --orange: #d97706;
+      --orange2: #f59e0b;
+      --purple: #9333ea;
+      --purple2: #a855f7;
+      --cyan: #0891b2;
+      --cyan2: #06b6d4;
+      --pink: #db2777;
+      --pink2: #ec4899;
+    }
+
+    body.light-mode::before {
+      background: radial-gradient(ellipse 80% 50% at 15% 10%, rgba(59, 130, 246, .03) 0%, transparent 60%), radial-gradient(ellipse 60% 70% at 85% 85%, rgba(168, 85, 247, .02) 0%, transparent 55%) !important;
+    }
+
+    body.light-mode .sidebar {
+      background: rgba(248, 250, 252, 0.97);
+    }
+
+    body.light-mode .topbar {
+      background: rgba(255, 255, 255, 0.97);
+    }
+
+    ::-webkit-scrollbar {
+      width: 4px;
+      height: 4px
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--bd2);
+      border-radius: 4px
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--bd3)
+    }
+
+    html,
+    body {
+      height: 100%;
+      overflow: hidden
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--txt);
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.5
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(ellipse 80% 50% at 15% 10%, rgba(59, 130, 246, .07) 0%, transparent 60%), radial-gradient(ellipse 60% 70% at 85% 85%, rgba(168, 85, 247, .05) 0%, transparent 55%);
+      pointer-events: none;
+      z-index: 0
+    }
+
+
+/* FontAwesome Strict Enforcer & Box Tofu Protection */
+i[class*="fa-"], .fa, .fas, .far, .fal, .fab, .fa-solid, .fa-regular, .fa-brands {
+  font-family: 'Font Awesome 6 Free', 'Font Awesome 6 Brands', 'FontAwesome', sans-serif !important;
+  font-style: normal;
+  font-weight: 900;
+  display: inline-block;
+  text-rendering: auto;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+}

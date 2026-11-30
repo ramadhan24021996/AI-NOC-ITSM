@@ -199,8 +199,7 @@ services:
       # Mount compiled portal binary for instant hot restarts (< 3s)
       - ./build/bin/portal:/app/dashboard_server:ro
       # Mount configuration dynamic folder for hot-reloads
-      - ./portal/templates:/app/templates:ro
-      - ./portal/static:/app/static:ro
+      - ./01_tampilan_web:/app/01_tampilan_web:ro
       - ./portal/remote_settings.json:/app/remote_settings.json:rw
       - ./portal/ai_config.json:/app/ai_config.json:rw
       # [T-11 / TEMUAN-2] Scoped read-only subfolder mounts (never mount root repo or .env)

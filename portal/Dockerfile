@@ -9,8 +9,7 @@ FROM alpine:latest
 RUN apk --no-cache add ca-certificates tzdata
 WORKDIR /app
 COPY --from=builder /app/dashboard_server .
-COPY portal/templates ./templates
-COPY portal/static ./static
+COPY 01_tampilan_web ./01_tampilan_web
 COPY portal/remote_settings.json ./remote_settings.json
 COPY portal/ai_config.json* ./ai_config.json
 EXPOSE 9999

@@ -9,7 +9,7 @@ def _read(rel_path: str) -> str:
 
 
 def test_p12_dompurify_is_fail_closed_not_noop_stub():
-    src = _read("portal/static/js/components/atoms/a-dom-purify.js")
+    src = _read("01_tampilan_web/2_elemen_dasar_atoms/penyaring_teks_aman/a-dom-purify.js")
     assert "DROP_SUBTREE_TAGS" in src
     assert "'SCRIPT'" in src
     assert "name.startsWith('on')" in src
@@ -21,17 +21,17 @@ def test_p12_dompurify_is_fail_closed_not_noop_stub():
 
 
 def test_p12_notify_and_modal_sanitize_dynamic_content():
-    notify_src = _read("portal/static/js/components/molecules/m-notify.js")
+    notify_src = _read("01_tampilan_web/3_gabungan_elemen_molecules/pengirim_notifikasi/m-notify.js")
     assert "DOMPurify.sanitize" in notify_src
     assert "safeTitle" in notify_src
     assert "safeMsg" in notify_src
 
-    modal_src = _read("portal/static/js/components/molecules/m-modal.js")
+    modal_src = _read("01_tampilan_web/3_gabungan_elemen_molecules/jendela_dialog_modal/m-modal.js")
     assert "DOMPurify.sanitize" in modal_src or "_esc(" in modal_src
 
 
 def test_p12_nav_router_client_rbac_is_fail_closed():
-    nav_src = _read("portal/static/js/components/organisms/o-nav-router.js")
+    nav_src = _read("01_tampilan_web/4_komponen_besar_organisms/menu_samping_sidebar/o-nav-router.js")
     assert "window.currentUserRole || 'superadmin'" not in nav_src
     assert "let allowed = [];" in nav_src
     assert "allowed.push('rbac')" not in nav_src

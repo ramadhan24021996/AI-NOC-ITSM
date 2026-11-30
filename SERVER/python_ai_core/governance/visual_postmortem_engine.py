@@ -36,8 +36,13 @@ class VisualPostmortemEngine:
         if output_dir:
             self.output_dir = output_dir
         else:
-            # Default to portal/static/reports
-            base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../portal/static/reports"))
+            # Default to 01_tampilan_web/8_aset_gambar_suara_offline/laporan_postmortem
+            base_dir = os.path.abspath(
+                os.path.join(
+                    os.path.dirname(__file__),
+                    "../../../01_tampilan_web/8_aset_gambar_suara_offline/laporan_postmortem",
+                )
+            )
             self.output_dir = base_dir
 
         os.makedirs(self.output_dir, exist_ok=True)

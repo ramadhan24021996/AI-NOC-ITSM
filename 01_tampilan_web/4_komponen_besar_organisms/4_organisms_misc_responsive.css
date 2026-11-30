@@ -1,0 +1,261 @@
+/* Atomic Layer: Organisms — Misc UI, Remote Grid & Responsive Media Queries */
+    /* ======================================================
+   MISC UI
+====================================================== */
+    .li-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(255, 255, 255, .04)
+    }
+
+    .li-row:last-child {
+      border: none
+    }
+
+    .li-name {
+      font-size: 11px;
+      color: var(--txt);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 500
+    }
+
+    .li-status {
+      font-size: 10px;
+      font-weight: 600
+    }
+
+    .st-ok {
+      color: var(--green2)
+    }
+
+    .st-warn {
+      color: var(--orange2)
+    }
+
+    .st-err {
+      color: var(--red2)
+    }
+
+    .st-off {
+      color: var(--txt3)
+    }
+
+    .insight-box {
+      background: rgba(59, 130, 246, .06);
+      border: 1px solid rgba(59, 130, 246, .18);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 11px;
+      color: var(--txt2);
+      line-height: 1.6;
+      margin-top: 8px
+    }
+
+    .insight-box b {
+      color: var(--txt)
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 24px;
+      color: var(--txt2)
+    }
+
+    .empty-state .es-icon {
+      font-size: 32px;
+      margin-bottom: 8px
+    }
+
+    .empty-state .es-text {
+      font-size: 12px
+    }
+
+    .skeleton {
+      background: linear-gradient(90deg, rgba(255, 255, 255, .04) 25%, rgba(255, 255, 255, .08) 50%, rgba(255, 255, 255, .04) 75%);
+      background-size: 400% 100%;
+      animation: skel 1.4s ease infinite;
+      border-radius: 4px;
+      height: 14px;
+      margin: 5px 0
+    }
+
+    @keyframes skel {
+      0% {
+        background-position: 100% 0
+      }
+
+      100% {
+        background-position: -100% 0
+      }
+    }
+
+    .tooltip-wrap {
+      position: relative;
+      display: inline-flex
+    }
+
+    .tooltip-wrap:hover .tooltip-text {
+      opacity: 1;
+      transform: translateY(-2px)
+    }
+
+    .tooltip-text {
+      position: absolute;
+      bottom: calc(100%+6px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(13, 20, 33, .97);
+      border: 1px solid var(--bd2);
+      border-radius: 5px;
+      padding: 5px 9px;
+      font-size: 10px;
+      color: var(--txt);
+      white-space: nowrap;
+      opacity: 0;
+      transition: all .2s;
+      pointer-events: none;
+      z-index: 100;
+      box-shadow: var(--shadow)
+    }
+
+    .confidence-ring {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      font-size: 12px;
+      font-weight: 800;
+      position: relative;
+      flex-shrink: 0
+    }
+
+    .ring-wrap {
+      position: relative
+    }
+
+    .ring-bg {
+      fill: none;
+      stroke: rgba(255, 255, 255, .07);
+      stroke-width: 3
+    }
+
+    .ring-fill {
+      fill: none;
+      stroke-width: 3;
+      stroke-linecap: round;
+      transition: stroke-dashoffset .6s cubic-bezier(.4, 0, .2, 1)
+    }
+
+    .search-highlight {
+      background: rgba(251, 191, 36, .25);
+      border-radius: 2px;
+      color: var(--orange2)
+    }
+
+    /* ======================================================
+   REMOTE ACTIONS
+====================================================== */
+    .remote-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: 8px
+    }
+
+    .remote-btn {
+      background: var(--glass);
+      border: 1px solid var(--bd);
+      border-radius: var(--radius-sm);
+      padding: 12px 10px;
+      text-align: center;
+      cursor: pointer;
+      transition: all .2s;
+      font-size: 11px;
+      color: var(--txt2);
+      font-weight: 500
+    }
+
+    .remote-btn:hover {
+      background: var(--glass2);
+      border-color: var(--bd2);
+      color: var(--txt);
+      transform: translateY(-2px);
+      box-shadow: var(--shadow)
+    }
+
+    .remote-btn .ri {
+      font-size: 20px;
+      display: block;
+      margin-bottom: 5px
+    }
+
+    /* ======================================================
+   RESPONSIVE
+====================================================== */
+    @media(max-width:1200px) {
+      .kpi-row-4 {
+        grid-template-columns: repeat(2, 1fr)
+      }
+
+      .grid-2 {
+        grid-template-columns: 1fr
+      }
+
+      .grid-3 {
+        grid-template-columns: repeat(2, 1fr)
+      }
+
+      .grid-4 {
+        grid-template-columns: repeat(2, 1fr)
+      }
+
+      .gov-kpi-grid {
+        grid-template-columns: repeat(3, 1fr)
+      }
+    }
+
+    @media(max-width:768px) {
+      .grid-4,
+      .gov-kpi-grid {
+        grid-template-columns: repeat(2, 1fr)
+      }
+    }
+
+    @media(max-width:480px) {
+      .grid-4,
+      .gov-kpi-grid {
+        grid-template-columns: 1fr
+      }
+    }
+
+    @media(max-width:900px) {
+      .sidebar {
+        width: 60px
+      }
+
+      .sidebar .lbl,
+      .sidebar .badge,
+      .sidebar .nav-section-label,
+      .sidebar .logo-text,
+      .sidebar .logo-sub,
+      .sidebar .sidebar-search,
+      .sidebar .user-info {
+        display: none
+      }
+
+      .sidebar .nav-item {
+        justify-content: center;
+        padding: 8px 0
+      }
+
+      .sidebar .ni {
+        width: 100%;
+        text-align: center;
+        font-size: 17px
+      }
+    }

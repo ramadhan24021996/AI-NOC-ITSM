@@ -11,19 +11,20 @@ def _read(rel_path: str) -> str:
 
 def test_multichannel_otp_frontend_js_syntax():
     for rel in (
-        "portal/static/js/components/organisms/o-login.js",
-        "portal/static/js/modules/5_security_governance/rbac.js",
-        "portal/static/js/services/api-interceptor.service.js",
-        "portal/static/js/services/ws.service.js",
+        "01_tampilan_web/4_komponen_besar_organisms/layar_masuk_dan_otp/o-login.js",
+        "01_tampilan_web/6_halaman_fitur_modules/05_keamanan_dan_hak_akses/rbac.js",
+        "01_tampilan_web/7_kurir_data_services/api-interceptor.service.js",
+        "01_tampilan_web/7_kurir_data_services/ws.service.js",
+        "01_tampilan_web/3_gabungan_elemen_molecules/pemilih_metode_otp/m-otp-channel.js",
     ):
         res = subprocess.run(["node", "--check", os.path.join(ROOT, rel)], capture_output=True, text=True)
         assert res.returncode == 0, f"node --check failed for {rel}: {res.stderr}"
 
 
 def test_multichannel_otp_dom_ids_wired_consistently():
-    index_html = _read("portal/templates/index.html")
-    rbac_html = _read("portal/templates/modules/5_security_governance/rbac_policies.html")
-    login_html = _read("portal/templates/components/organisms/o-login_overlay.html")
+    index_html = _read("01_tampilan_web/hasil_web_siap_pakai/index.html")
+    rbac_html = _read("01_tampilan_web/6_halaman_fitur_modules/05_keamanan_dan_hak_akses/rbac_policies.html")
+    login_html = _read("01_tampilan_web/4_komponen_besar_organisms/layar_masuk_dan_otp/o-login_overlay.html")
 
     for required_login_id in ("login-mfa-group", "login-mfa-label", "login-mfa-resend-btn", "login-mfa-hint", "login-mfa"):
         assert required_login_id in login_html, f"missing {required_login_id} in o-login_overlay.html"
