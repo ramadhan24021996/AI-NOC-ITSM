@@ -34,7 +34,7 @@ OCAI adalah **model tata kelola kecerdasan dan batas kewenangan sistem** yang me
 
 Sistem menggunakan arsitektur **Dual-Broker** dengan pemisahan tanggung jawab yang tegas:
 - **NATS & JetStream (Low-Latency Control Plane):** Menangani *command/RPC* sub-milidetik ke agen endpoint, *heartbeat*, pembatalan interupsi suara (*barge-in*), dan sinyal kontrol *real-time*.
-- **Apache Kafka KRaft (Durable High-Throughput Data & Audit Plane):** Menangani *streaming* telemetri volume tinggi, penyimpanan *event log* jangka panjang, dan jejak audit kepatuhan (*immutable audit trail*).
+- **Apache Kafka + Zookeeper (Durable High-Throughput Data & Audit Plane):** Menangani *streaming* telemetri volume tinggi, penyimpanan *event log* jangka panjang, dan jejak audit kepatuhan (*immutable audit trail*).
 
 ```mermaid
 flowchart TD
@@ -68,7 +68,7 @@ flowchart TD
     end
 
     subgraph Storage["Persistence, Automation & Edge Cache"]
-        PG["PostgreSQL 16 + pgvector"]
+        PG["PostgreSQL 15 + pgvector"]
         REDIS["Redis 7 Cache & Auth Locks"]
         N8N["n8n Workflow Automation"]
         SQLITE["Edge SQLite (Offline Evidence & Replay)"]
@@ -177,9 +177,9 @@ make up
 ```
 
 ### Akses Layanan Default
-- **NOC Gateway (Nginx HTTP):** `http://localhost:80` (atau port sesuai `PROXY_HTTP_PORT` di `.env`)
-- **NOC Gateway (Nginx HTTPS):** `https://localhost:9443` (atau port sesuai `PROXY_HTTPS_PORT` di `.env`)
-- **Portal Dashboard Langsung:** `http://127.0.0.1:8090`
+- **NOC Gateway (Nginx HTTP):** `http://localhost:8099` (default `PROXY_HTTP_PORT:-8099`; atau `:80` bila di-override di `.env`)
+- **NOC Gateway (Nginx HTTPS):** `https://localhost:9443` (default `PROXY_HTTPS_PORT:-9443`)
+- **Portal Dashboard Langsung:** Internal port `9999` (diakses via Nginx Reverse Proxy)
 - **Portainer CE:** `http://127.0.0.1:9000` (diikat ke `127.0.0.1` secara default melalui `PORTAINER_BIND_IP` dengan socket Docker `:ro`)
 
 ---

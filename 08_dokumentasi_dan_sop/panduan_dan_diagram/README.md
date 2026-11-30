@@ -13,4 +13,4 @@ OSI AI Ops is an autonomous AI-driven Network Operations Center (NOC) platform d
 - Continuous learning via RAG (Retrieval-Augmented Generation)
 
 ## Documentation Structure
-Refer to the markdown files in this `docs/` directory for detailed information on architecture, components, and workflows.
+Refer to the markdown files in `08_dokumentasi_dan_sop/panduan_dan_diagram/` (dan `08_dokumentasi_dan_sop/daftar_sop_resmi/` serta `08_dokumentasi_dan_sop/laporan_audit_keamanan/`) for detailed information on architecture, components, security audits, and workflows.
