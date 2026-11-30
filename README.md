@@ -38,42 +38,56 @@ Sistem menggunakan arsitektur **Dual-Broker** dengan pemisahan tanggung jawab ya
 
 ```mermaid
 flowchart TD
-    subgraph Edge["Fleet & Edge Nodes (Client Agents)"]
+    subgraph Edge["Fleet, Edge & Operator Clients"]
         W_PC["Windows Agent"]
         L_PC["Linux Agent"]
         POS["Edge & Endpoint Nodes"]
         PRT["Hardware Peripherals"]
+        WEB["Portal Web & Browser Extension"]
     end
 
     subgraph Transport["Gateway & Dual-Broker Messaging"]
-        NGINX["Nginx Reverse Proxy & TLS Gateway (:8099 / :8443)"]
+        NGINX["Nginx Reverse Proxy & TLS Gateway (:80 / :9443)"]
         NATS["NATS JetStream (Low-Latency Control Plane)"]
-        KAFKA["Apache Kafka KRaft (Durable Telemetry & Audit Stream)"]
+        KAFKA["Apache Kafka & Zookeeper (Durable Telemetry & Audit Stream)"]
     end
 
-    subgraph Core["Control Plane & AI Engines"]
-        INGEST["Go High-Speed Ingestion Server"]
+    subgraph GoPlane["Go Control Plane & Relays"]
+        INGEST["Go Ingestion Server"]
         PORTAL["Go Portal Dashboard Server"]
-        PY_CORE["Python AI Core (Supervisor / Consensus / DAG)"]
-        JARVIS["JARVIS Voice Copilot Server"]
-        VERIFIER["ActionVerifier & Canary Engine"]
+        RELAY["Go Secure Relay"]
+        SCHED["Go Scheduler Service"]
+        TG["Telegram Bot (OTP & Alerts)"]
     end
 
-    subgraph Storage["Persistence & Intelligence Plane"]
+    subgraph AIPlane["Python AI Core, Governance & Voice"]
+        PY_CORE["Python AI Core (Supervisor & DAG)"]
+        AI_SUB["AI Microservices (Consensus, Critic, Policy, RAG, Daemons)"]
+        VERIFIER["ActionVerifier & Canary Engine (Rule #6)"]
+        JARVIS["JARVIS Voice Copilot Server (:8089)"]
+    end
+
+    subgraph Storage["Persistence, Automation & Edge Cache"]
         PG["PostgreSQL 16 + pgvector"]
-        REDIS["Redis 7 Cache & Distributed Locks"]
-        SQLITE["Edge SQLite (Offline Evidence & Idempotency)"]
+        REDIS["Redis 7 Cache & Auth Locks"]
+        N8N["n8n Workflow Automation"]
+        SQLITE["Edge SQLite (Offline Evidence & Replay)"]
     end
 
-    Edge -->|Encrypted Telemetry| NGINX
-    NGINX --> INGEST & PORTAL & NATS
+    Edge -->|Encrypted Telemetry & UI| NGINX
+    NGINX --> INGEST & PORTAL & RELAY & JARVIS
     INGEST --> NATS & KAFKA
     PORTAL <--> NATS
+    RELAY <--> NATS
+    SCHED <--> NATS
+    PORTAL --> TG
     PY_CORE <--> NATS & KAFKA
-    JARVIS <--> NATS
+    PY_CORE <--> AI_SUB
+    JARVIS <--> NATS & PY_CORE
+    VERIFIER <--> PG & NATS
     PORTAL <--> PG & REDIS
     PY_CORE <--> PG & REDIS
-    VERIFIER <--> PG & NATS
+    PY_CORE <--> N8N
     Edge -.->|Disconnected WAN| SQLITE
     SQLITE -.->|Replay on Reconnect| NATS
 ```
