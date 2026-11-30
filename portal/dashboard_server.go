@@ -52,6 +52,7 @@ func runPortal() error {
 	}
 	fmt.Println("[BOOT 2] Database initialized successfully")
 	api.EnsureFeedbackSchema(dbConn)
+	incident.EnsureEvidenceSchema(dbConn)
 
 	// Clean up stale or mock FLAT_LINE rows from incidents table so database has zero lingering hallucinations
 	dbConn.Exec(`UPDATE incidents SET status = 'RESOLVED' WHERE flag = 'FLAT_LINE' OR (status IS NULL AND flag LIKE '%FLAT_LINE%')`)
@@ -206,10 +207,10 @@ func runPortal() error {
 		c.Next()
 	})
 
-	// Static & Template Assets
+	// Static & Template Assets (disable directory listing on mutable/distribution directories [T-03])
 	r.Static("/static", staticDir)
-	r.Static("/ota_binaries", otaBinariesDir)
-	r.Static("/audio", audioDir)
+	r.StaticFS("/ota_binaries", gin.Dir(otaBinariesDir, false))
+	r.StaticFS("/audio", gin.Dir(audioDir, false))
 
 	uploadDir := filepath.Join(baseDir, "portal/uploads")
 	downloadsDir := filepath.Join(filepath.Dir(baseDir), "CLIENT_DISTRIBUSI_GO")
@@ -217,7 +218,7 @@ func runPortal() error {
 		uploadDir = "/app/uploads"
 		downloadsDir = "/app/workspace/CLIENT_DISTRIBUSI_GO"
 	}
-	r.Static("/uploads", uploadDir)
+	r.StaticFS("/uploads", gin.Dir(uploadDir, false))
 	r.StaticFS("/downloads", gin.Dir(downloadsDir, false) /* [T-03] no directory listing */)
 
 	serveIndex := func(c *gin.Context) {

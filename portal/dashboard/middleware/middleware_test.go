@@ -4,8 +4,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"go_incident_analysis/portal/dashboard/middleware"
 )
 
@@ -104,5 +106,150 @@ func Test_K04_CsrfLoginExempt(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/auth/login", nil))
 	if w.Code == http.StatusForbidden {
 		t.Errorf("K-04: CSRF middleware wrongly rejected /api/auth/login with 403")
+	}
+}
+
+func TestCheckPermission_NoHardcodedNocEngineeringBypass(t *testing.T) {
+	if !middleware.CheckPermission(nil, "superadmin", "access_config") {
+		t.Errorf("expected superadmin to have implicit permission")
+	}
+	if !middleware.CheckPermission(nil, "ADMIN", "access_config") {
+		t.Errorf("expected admin (case-insensitive) to have implicit permission")
+	}
+	if middleware.CheckPermission(nil, "noc_engineering", "access_config") {
+		t.Errorf("noc_engineering must NOT bypass rbac_policies lookup when db is nil")
+	}
+	if middleware.CheckPermission(nil, "operator", "access_config") {
+		t.Errorf("operator must NOT have permission when db is nil")
+	}
+	if middleware.CheckPermission(nil, "", "access_config") {
+		t.Errorf("empty role must NOT have permission")
+	}
+}
+
+func TestEvaluatePermissionsJSON(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		key  string
+		want bool
+	}{
+		{"all grants any key", `{"all": true, "access_config": false}`, "access_governance", true},
+		{"explicit true", `{"all": false, "view_audit": true}`, "view_audit", true},
+		{"explicit false", `{"all": false, "view_audit": false}`, "view_audit", false},
+		{"missing key defaults false", `{"monitoring": true}`, "access_config", false},
+		{"invalid json returns false", `{bad-json`, "access_config", false},
+	}
+	for _, tc := range cases {
+		if got := middleware.EvaluatePermissionsJSON([]byte(tc.raw), tc.key); got != tc.want {
+			t.Errorf("%s: EvaluatePermissionsJSON(%q, %q) = %v, want %v", tc.name, tc.raw, tc.key, got, tc.want)
+		}
+	}
+}
+
+func TestIsTokenRevokedByTimestamp(t *testing.T) {
+	revokedNs := int64(1795237000_000000000)
+
+	if middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{"iat_ns": "1795236999000000000"}, 0) {
+		t.Errorf("revokedBefore=0 must never revoke")
+	}
+	if !middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{"iat_ns": "1795237000000000000"}, revokedNs) {
+		t.Errorf("token issued exactly at revokedBeforeNs must be revoked")
+	}
+	if !middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{"iat_ns": "1795236000000000000"}, revokedNs) {
+		t.Errorf("token issued before revokedBeforeNs must be revoked")
+	}
+	if middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{"iat_ns": "1795237000000000001"}, revokedNs) {
+		t.Errorf("token issued 1ns after revokedBeforeNs must remain valid")
+	}
+	if !middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{"iat": float64(1795236999)}, revokedNs) {
+		t.Errorf("legacy token with iat before revocation must be revoked")
+	}
+	if middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{"iat": float64(1795237005)}, revokedNs) {
+		t.Errorf("legacy token with iat after revocation must stay valid")
+	}
+	if !middleware.IsTokenRevokedByTimestamp(jwt.MapClaims{}, revokedNs) {
+		t.Errorf("token missing iat claims must be revoked when revocation timestamp exists")
+	}
+}
+
+func TestJarvisVoiceRoutesRequireAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(middleware.AuthMiddleware(nil))
+	r.Use(middleware.CSRFMiddleware())
+	for _, path := range []string{"/api/jarvis/voice/query", "/api/jarvis/voice/config", "/api/jarvis/voice/duplex"} {
+		p := path
+		r.Any(p, func(c *gin.Context) { c.Status(http.StatusOK) })
+	}
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/jarvis/voice/query"},
+		{http.MethodGet, "/api/jarvis/voice/config"},
+		{http.MethodPost, "/api/jarvis/voice/config"},
+		{http.MethodGet, "/api/jarvis/voice/duplex"},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("SECURITY REGRESSION: unauthenticated %s %s returned %d, want 401", tc.method, tc.path, w.Code)
+		}
+	}
+}
+
+func TestExpiredJWTRejectedOnProtectedRoute(t *testing.T) {
+	const testSecret = "p1-expired-jwt-secret-key-at-least-32-chars"
+	t.Setenv("JWT_SECRET", testSecret)
+
+	expiredTok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"user_id": "superadmin",
+		"role":    "superadmin",
+		"exp":     time.Now().Add(-10 * time.Minute).Unix(),
+		"iat":     time.Now().Add(-30 * time.Minute).Unix(),
+	})
+	tokStr, err := expiredTok.SignedString([]byte(testSecret))
+	if err != nil {
+		t.Fatalf("failed to sign expired token: %v", err)
+	}
+
+	r := minimalRouter()
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/protected", nil)
+	req.Header.Set("Authorization", "Bearer "+tokStr)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expired JWT on protected route expected 401, got %d (%s)", w.Code, w.Body.String())
+	}
+}
+
+func TestIsMFAEnrollmentAllowedPath(t *testing.T) {
+	allowed := []string{
+		"/api/auth/mfa/setup",
+		"/api/auth/mfa/enable",
+		"/api/auth/mfa/status",
+		"/api/auth/verify",
+		"/api/auth/logout",
+	}
+	for _, p := range allowed {
+		if !middleware.IsMFAEnrollmentAllowedPath(p) {
+			t.Errorf("expected %s to be allowed during MFA enrollment", p)
+		}
+	}
+	blocked := []string{
+		"/api/incidents",
+		"/api/rbac/users",
+		"/api/rbac/policies",
+		"/api/auth/profile",
+		"/api/fleet/ota",
+		"/api/ai/file/save",
+	}
+	for _, p := range blocked {
+		if middleware.IsMFAEnrollmentAllowedPath(p) {
+			t.Errorf("SECURITY REGRESSION: %s must NOT be reachable with an MFA-enrollment-only token", p)
+		}
 	}
 }

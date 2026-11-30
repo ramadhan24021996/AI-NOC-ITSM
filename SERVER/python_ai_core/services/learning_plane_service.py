@@ -17,11 +17,15 @@ NATS_URL = os.environ.get("NATS_URL", "nats://nats:4222")
 DB_NAME = os.environ.get("DB_NAME", "osi_system")
 DB_USER = os.environ.get("DB_USER", "postgres")
 DB_PASS = os.environ.get("DB_PASSWORD", "")
-DB_HOST = os.environ.get("DB_HOST", "localhost")
+DB_HOST = os.environ.get("DB_HOST", "postgres")
 DB_PORT = os.environ.get("DB_PORT", "5432")
 
 def get_db():
-    return psycopg2.connect(dbname=DB_NAME, user=DB_USER, password=DB_PASS, host=DB_HOST, port=DB_PORT)
+    try:
+        from shared.db_pool import get_db_connection
+        return get_db_connection()
+    except Exception:
+        return psycopg2.connect(dbname=DB_NAME, user=DB_USER, password=DB_PASS, host=DB_HOST, port=DB_PORT, connect_timeout=5)
 
 class LearningPlane:
     """
@@ -34,21 +38,30 @@ class LearningPlane:
         self._init_db()
 
     def _init_db(self):
-        conn = get_db()
-        with conn.cursor() as cur:
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS ai_learning_curriculum (
-                    id SERIAL PRIMARY KEY,
-                    post_mortem_id VARCHAR(255),
-                    incident_id VARCHAR(255),
-                    identified_weakness TEXT,
-                    new_diagnostic_rule TEXT,
-                    status VARCHAR(50) DEFAULT 'LEARNED',
-                    created_at TIMESTAMP DEFAULT NOW()
-                )
-            """)
-        conn.commit()
-        conn.close()
+        conn = None
+        try:
+            conn = get_db()
+            with conn.cursor() as cur:
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_learning_curriculum (
+                        id SERIAL PRIMARY KEY,
+                        post_mortem_id VARCHAR(255),
+                        incident_id VARCHAR(255),
+                        identified_weakness TEXT,
+                        new_diagnostic_rule TEXT,
+                        status VARCHAR(50) DEFAULT 'LEARNED',
+                        created_at TIMESTAMP DEFAULT NOW()
+                    )
+                """)
+            conn.commit()
+        except Exception as e:
+            logger.warning(f"[LEARNING_PLANE] DB schema init note: {e}")
+        finally:
+            if conn:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     async def run_reflection_cycle(self):
         logger.info("[LEARNING_PLANE] Starting autonomous post-mortem self-reflection cycle...")
@@ -175,13 +188,34 @@ Return ONLY valid JSON:
                                 """, (vec_id,))
                                 logger.info(f"[LEARNING_PLANE v2] Re-validated '{title}' -> Confirmed Valid.")
                             else:
-                                # Update to modern resolution
-                                cur.execute("""
-                                    UPDATE knowledge_vectors 
-                                    SET resolution = %s, freshness_score = 1.0, last_validated = NOW()
-                                    WHERE incident_id = %s
-                                """, (updated_res, vec_id))
-                                logger.info(f"[LEARNING_PLANE v2] Re-validated '{title}' -> Updated Resolution.")
+                                # Update to modern resolution and regenerate 768-dim embedding
+                                new_emb_str = None
+                                try:
+                                    from engines.rag_engine import RAGEngine
+                                    emb_vec, _ = RAGEngine()._generate_embedding_768(f"{title}\n{rc}\n{updated_res}")
+                                    if emb_vec and len(emb_vec) == 768:
+                                        new_emb_str = "[" + ",".join(str(v) for v in emb_vec) + "]"
+                                except Exception as emb_err:
+                                    logger.debug(f"[LEARNING_PLANE v2] Re-embedding skipped for '{vec_id}': {emb_err}")
+
+                                if new_emb_str:
+                                    cur.execute("""
+                                        UPDATE knowledge_vectors
+                                        SET resolution = %s, embedding = %s::vector, freshness_score = 1.0, last_validated = NOW()
+                                        WHERE incident_id = %s
+                                    """, (updated_res, new_emb_str, vec_id))
+                                else:
+                                    cur.execute("""
+                                        UPDATE knowledge_vectors
+                                        SET resolution = %s, freshness_score = 1.0, last_validated = NOW()
+                                        WHERE incident_id = %s
+                                    """, (updated_res, vec_id))
+                                try:
+                                    from core.cache_manager import get_cache_manager
+                                    get_cache_manager().clear_rag_cache()
+                                except Exception:
+                                    pass
+                                logger.info(f"[LEARNING_PLANE v2] Re-validated '{title}' -> Updated Resolution & Embedding.")
                         conn.commit()
                     except Exception as e:
                         conn.rollback()

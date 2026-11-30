@@ -507,64 +507,85 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 						return
 					}
 
-					// 2. Validate Execution Token (HMAC & TTL Guard)
-					if executionToken != nil {
-						createdAtStr, ok1 := executionToken["created_at"].(string)
-						ttlSecF, ok2 := executionToken["ttl_sec"].(float64)
-						signature, ok3 := executionToken["signature"].(string)
-
-						if !ok1 || !ok2 || !ok3 {
-							fmt.Printf("[NATS REMEDIATION] Invalid Execution Token format for %s. Dropping.\n", execID)
-							return
+					// 2. Validate Execution Token (Fail-Closed: mandatory HMAC & TTL Guard)
+					if executionToken == nil {
+						fmt.Printf("[NATS REMEDIATION] REJECTED: Missing mandatory Execution Token for %s.\n", execID)
+						if replySubject != "" && dashboardNatsConn != nil {
+							failBytes, _ := json.Marshal(map[string]interface{}{
+								"incident_id":  incidentID,
+								"execution_id": execID,
+								"status":       "FAILED",
+								"reason":       "Missing mandatory Execution Token",
+							})
+							_ = dashboardNatsConn.Publish(replySubject, failBytes)
 						}
-
-						createdAt, err := time.Parse(time.RFC3339, createdAtStr)
-						if err != nil || time.Since(createdAt).Seconds() > ttlSecF {
-							fmt.Printf("[NATS REMEDIATION] Execution Token EXPIRED for %s. Dropping command to prevent stale execution.\n", execID)
-							return
-						}
-
-						tokenKey := agentHMACKey()
-						if len(tokenKey) == 0 {
-							tokenKey = []byte(os.Getenv("OSI_SECURITY_KEY"))
-							if len(tokenKey) == 0 {
-								tokenKey = []byte("ENTERPRISE_AIOPS_SECRET_KEY_V1")
-							}
-						}
-
-						tokenPayload := map[string]interface{}{
-							"incident_id": executionToken["incident_id"],
-							"version":     executionToken["version"],
-							"created_at":  createdAtStr,
-							"ttl_sec":     executionToken["ttl_sec"],
-						}
-						payloadBytes, _ := json.Marshal(tokenPayload)
-						expectedJson := fmt.Sprintf(`{"created_at": "%s", "incident_id": %v, "ttl_sec": %v, "version": %v}`,
-							createdAtStr, tokenPayload["incident_id"], tokenPayload["ttl_sec"], tokenPayload["version"])
-
-						mac := hmac.New(sha256.New, tokenKey)
-						mac.Write([]byte(expectedJson))
-						expectedSig := hex.EncodeToString(mac.Sum(nil))
-
-						mac2 := hmac.New(sha256.New, tokenKey)
-						mac2.Write(payloadBytes)
-						expectedSig2 := hex.EncodeToString(mac2.Sum(nil))
-
-						if signature != expectedSig && signature != expectedSig2 {
-							fmt.Printf("[NATS REMEDIATION] Execution Token SIGNATURE MISMATCH for %s. Tampering detected! Dropping.\n", execID)
-							if replySubject != "" {
-								failBytes, _ := json.Marshal(map[string]interface{}{
-									"incident_id":  incidentID,
-									"execution_id": execID,
-									"status":       "FAILED",
-									"reason":       "Execution Token signature mismatch",
-								})
-								_ = dashboardNatsConn.Publish(replySubject, failBytes)
-							}
-							return
-						}
-						fmt.Printf("[NATS REMEDIATION] Execution Token VALIDATED for %s.\n", execID)
+						return
 					}
+					createdAtStr, ok1 := executionToken["created_at"].(string)
+					ttlSecF, ok2 := executionToken["ttl_sec"].(float64)
+					signature, ok3 := executionToken["signature"].(string)
+
+					if !ok1 || !ok2 || !ok3 {
+						fmt.Printf("[NATS REMEDIATION] Invalid Execution Token format for %s. Dropping.\n", execID)
+						return
+					}
+
+					createdAt, err := time.Parse(time.RFC3339, createdAtStr)
+					if err != nil || time.Since(createdAt).Seconds() > ttlSecF {
+						fmt.Printf("[NATS REMEDIATION] Execution Token EXPIRED for %s. Dropping command to prevent stale execution.\n", execID)
+						return
+					}
+
+					tokenKey := agentHMACKey()
+					if len(tokenKey) == 0 {
+						tokenKey = []byte(strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")))
+					}
+					if len(tokenKey) == 0 {
+						fmt.Printf("[NATS REMEDIATION] SECURITY FATAL: HMAC key unavailable for verifying Execution Token %s.\n", execID)
+						if replySubject != "" && dashboardNatsConn != nil {
+							failBytes, _ := json.Marshal(map[string]interface{}{
+								"incident_id":  incidentID,
+								"execution_id": execID,
+								"status":       "FAILED",
+								"reason":       "Security key unavailable",
+							})
+							_ = dashboardNatsConn.Publish(replySubject, failBytes)
+						}
+						return
+					}
+
+					tokenPayload := map[string]interface{}{
+						"incident_id": executionToken["incident_id"],
+						"version":     executionToken["version"],
+						"created_at":  createdAtStr,
+						"ttl_sec":     executionToken["ttl_sec"],
+					}
+					payloadBytes, _ := json.Marshal(tokenPayload)
+					expectedJson := fmt.Sprintf(`{"created_at": "%s", "incident_id": %v, "ttl_sec": %v, "version": %v}`,
+						createdAtStr, tokenPayload["incident_id"], tokenPayload["ttl_sec"], tokenPayload["version"])
+
+					mac := hmac.New(sha256.New, tokenKey)
+					mac.Write([]byte(expectedJson))
+					expectedSig := hex.EncodeToString(mac.Sum(nil))
+
+					mac2 := hmac.New(sha256.New, tokenKey)
+					mac2.Write(payloadBytes)
+					expectedSig2 := hex.EncodeToString(mac2.Sum(nil))
+
+					if !hmac.Equal([]byte(signature), []byte(expectedSig)) && !hmac.Equal([]byte(signature), []byte(expectedSig2)) {
+						fmt.Printf("[NATS REMEDIATION] Execution Token SIGNATURE MISMATCH for %s. Tampering detected! Dropping.\n", execID)
+						if replySubject != "" && dashboardNatsConn != nil {
+							failBytes, _ := json.Marshal(map[string]interface{}{
+								"incident_id":  incidentID,
+								"execution_id": execID,
+								"status":       "FAILED",
+								"reason":       "Execution Token signature mismatch",
+							})
+							_ = dashboardNatsConn.Publish(replySubject, failBytes)
+						}
+						return
+					}
+					fmt.Printf("[NATS REMEDIATION] Execution Token VALIDATED for %s.\n", execID)
 
 					// 3. Resolve Target IP & Site ID
 					var targetIP string
@@ -620,16 +641,26 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 					ts := time.Now().Unix()
 					secretKey := agentHMACKey()
 					if len(secretKey) == 0 {
-						secretKey = []byte(os.Getenv("OSI_SECURITY_KEY"))
-						if len(secretKey) == 0 {
-							secretKey = []byte("ENTERPRISE_AIOPS_SECRET_KEY_V1")
+						secretKey = []byte(strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")))
+					}
+					if len(secretKey) == 0 {
+						fmt.Printf("[NATS REMEDIATION] SECURITY FATAL: Agent command HMAC key unavailable for %s.\n", execID)
+						if replySubject != "" && dashboardNatsConn != nil {
+							failBytes, _ := json.Marshal(map[string]interface{}{
+								"incident_id":  incidentID,
+								"execution_id": execID,
+								"status":       "FAILED",
+								"reason":       "Agent signing key unavailable",
+							})
+							_ = dashboardNatsConn.Publish(replySubject, failBytes)
 						}
+						return
 					}
 					msgToSign := fmt.Sprintf("%s:%d:%s:%s", action, ts, paramsHashHex, execID)
 
-					mac := hmac.New(sha256.New, secretKey)
-					mac.Write([]byte(msgToSign))
-					token := hex.EncodeToString(mac.Sum(nil))
+					cmdMac := hmac.New(sha256.New, secretKey)
+					cmdMac.Write([]byte(msgToSign))
+					token := hex.EncodeToString(cmdMac.Sum(nil))
 
 					agentCmd := map[string]interface{}{
 						"command":      action,
@@ -800,13 +831,30 @@ func startAgentHeartbeatWorker(ctx context.Context, dbConn *gorm.DB) {
 					dbConn.Raw("SELECT COALESCE(ip, '') FROM devices WHERE LOWER(name) = LOWER(?) LIMIT 1", targetPC).Scan(&targetIP)
 				}
 
+				rbParams := map[string]interface{}{
+					"target_action": p.TargetAction,
+					"restore_state": p.RestoreState,
+				}
+				rbParamsBytes, _ := json.Marshal(rbParams)
+				rbParamsHash := sha256.Sum256(rbParamsBytes)
+				rbTS := time.Now().Unix()
+				rbExecID := fmt.Sprintf("rb-%d-%d", incID, rbTS)
+				rbKey := agentHMACKey()
+				if len(rbKey) == 0 {
+					rbKey = []byte(strings.TrimSpace(os.Getenv("OSI_SECURITY_KEY")))
+				}
+				if len(rbKey) == 0 {
+					fmt.Printf("[NATS ROLLBACK] SECURITY FATAL: HMAC key unavailable; dropping rollback for incident %d\n", incID)
+					return
+				}
+				rbMac := hmac.New(sha256.New, rbKey)
+				rbMac.Write([]byte(fmt.Sprintf("ROLLBACK:%d:%s:%s", rbTS, hex.EncodeToString(rbParamsHash[:]), rbExecID)))
 				agentCmd := map[string]interface{}{
-					"command": "ROLLBACK",
-					"params": map[string]interface{}{
-						"target_action": p.TargetAction,
-						"restore_state": p.RestoreState,
-					},
-					"timestamp": time.Now().Unix(),
+					"command":      "ROLLBACK",
+					"params":       rbParams,
+					"timestamp":    rbTS,
+					"execution_id": rbExecID,
+					"token":        hex.EncodeToString(rbMac.Sum(nil)),
 				}
 				agentCmdBytes, _ := json.Marshal(agentCmd)
 

@@ -26,7 +26,7 @@ Object.assign(window.Panels, {
           ok: { color: 'var(--green)', icon: 'fa-check-circle' },
           warning: { color: 'var(--orange)', icon: 'fa-triangle-exclamation' },
           critical: { color: 'var(--red)', icon: 'fa-ban' },
-          none: { color: 'var(--text-gray)', icon: 'fa-circle-question' }
+          none: { color: 'var(--txt2)', icon: 'fa-circle-question' }
         },
         _esc(v) {
           return String(v === undefined || v === null ? '' : v)
@@ -37,11 +37,35 @@ Object.assign(window.Panels, {
           const n = Number(v);
           return Number.isFinite(n) ? n : 0;
         },
+        _fmtDate(v) {
+          if (!v) return '—';
+          const d = new Date(v);
+          if (Number.isNaN(d.getTime()) || d.getFullYear() < 1971) return '—';
+          return d.toLocaleString('id-ID');
+        },
         _data() {
           return window.Services.Data || (typeof DataService !== 'undefined' ? DataService : null);
         },
         _notify() {
-          return (window.UI && window.UI.Atoms && window.UI.Atoms.Notify) || (typeof Notify !== 'undefined' ? Notify : null);
+          return (window.UI && window.UI.Molecules && window.UI.Molecules.Notify) ||
+                 (window.UI && window.UI.Atoms && window.UI.Atoms.Notify) ||
+                 (typeof Notify !== 'undefined' ? Notify : null);
+        },
+        async _request(url, opts) {
+          const svc = this._data();
+          if (!svc) {
+            return { ok: false, status: 0, data: null, message: 'DataService tidak tersedia' };
+          }
+          if (typeof svc.fetchWithStatus === 'function') {
+            return await svc.fetchWithStatus(url, opts);
+          }
+          const data = await svc.fetch(url, opts);
+          return {
+            ok: Boolean(data),
+            status: data ? 200 : 500,
+            data,
+            message: data ? '' : 'Tidak ada respons dari server'
+          };
         },
         _bindBus() {
           if (this._busBound) return;
@@ -64,6 +88,10 @@ Object.assign(window.Panels, {
         },
         async load() {
           this._bindBus();
+          const sel = document.getElementById('ev-filter-status');
+          if (sel) sel.value = this._activeStatusFilter || 'ALL';
+          const inp = document.getElementById('ev-filter-search');
+          if (inp) inp.value = this._activeQueryFilter || '';
           window.ActiveIntervals = window.ActiveIntervals || {};
           if (!window.ActiveIntervals.evidence_live) {
             window.ActiveIntervals.evidence_live = setInterval(() => {
@@ -74,16 +102,37 @@ Object.assign(window.Panels, {
           }
           return this.refresh(false);
         },
+        closeDetail() {
+          this._lastDetail = null;
+          this._activeDetailIncidentId = null;
+          const card = document.getElementById('card-evidence-detail');
+          if (card) card.style.display = 'none';
+        },
+        inspectEvidence(incidentId) {
+          return this.showDetail(incidentId);
+        },
         async refresh(silent = false) {
           const tbody = document.getElementById('tbody-evidence-explorer');
           if (tbody && !silent && !this._lastPayload) {
-            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-gray)"><i class="fa-solid fa-spinner fa-spin"></i> Memuat jejak bukti nyata...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--txt2)"><i class="fa-solid fa-spinner fa-spin"></i> Memuat jejak bukti nyata...</td></tr>';
           }
-          const svc = this._data();
-          if (!svc) return;
           try {
-            const res = await svc.fetch('/api/evidence_explorer');
-            if (!res) throw new Error('Empty response');
+            const resp = await this._request('/api/evidence_explorer');
+            if (!resp.ok || !resp.data) {
+              if (resp.status === 403) {
+                const msg = (resp.data && (resp.data.message || resp.data.error)) || 'Role Anda tidak memiliki izin view_evidence untuk mengakses Evidence Explorer.';
+                if (tbody) tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--orange)"><i class="fa-solid fa-lock" style="margin-right:6px"></i>Akses Ditolak (403): ${this._esc(msg)}</td></tr>`;
+                this.renderReadiness({ status: 'ACCESS DENIED (RBAC)', level: 'warning', reason: msg });
+                return;
+              }
+              if (resp.status === 401) {
+                if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--orange)">Sesi autentikasi berakhir — silakan login kembali.</td></tr>';
+                this.renderReadiness({ status: 'AUTHENTICATION REQUIRED', level: 'warning', reason: 'Sesi login tidak ditemukan atau telah kedaluwarsa.' });
+                return;
+              }
+              throw new Error(resp.message || ('HTTP ' + resp.status));
+            }
+            const res = resp.data;
             const prevNodeCount = (this._lastPayload && this._lastPayload.graph && Array.isArray(this._lastPayload.graph.nodes)) ? this._lastPayload.graph.nodes.length : -1;
             const newNodeCount = (res.graph && Array.isArray(res.graph.nodes)) ? res.graph.nodes.length : 0;
             this._lastPayload = res;
@@ -98,7 +147,7 @@ Object.assign(window.Panels, {
             console.error('Failed to fetch evidence explorer data:', e);
             if (!this._lastPayload) {
               if (tbody) tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--red)">Gagal terhubung ke Evidence Engine: ${this._esc(e.message)}</td></tr>`;
-              this.renderReadiness({ status: 'EVIDENCE ENGINE UNREACHABLE', level: 'critical', reason: 'Tidak dapat mengambil data /api/evidence_explorer.' });
+              this.renderReadiness({ status: 'EVIDENCE ENGINE UNREACHABLE', level: 'critical', reason: 'Tidak dapat mengambil data /api/evidence_explorer: ' + (e.message || '') });
             }
           }
         },
@@ -122,21 +171,22 @@ Object.assign(window.Panels, {
           setEl('gt-conf-pct', st.conflict_pct || '—');
           setEl('gt-need-pct', st.need_more_pct || '—');
           setEl('gt-rej-pct', st.rejected_pct || '—');
+          setEl('gt-stats-scope', st.scope_label || st.window || '24 Jam');
           const dist = Array.isArray(st.osi_distribution) ? st.osi_distribution : [];
           htmlEl('gt-osi-dist', dist.length
             ? dist.map(d => `<span class="tag tag-blue" style="font-size:11px;">${this._esc(d)}</span>`).join('')
-            : '<span class="tag" style="border:1px solid var(--border); background:transparent;">Belum ada insiden 7 hari terakhir</span>');
+            : '<span class="tag" style="border:1px solid var(--bd2); background:transparent;">Belum ada distribusi OSI insiden</span>');
           const p = st.pipeline || {};
           const map = {
             'ev-pipe-raw': p.raw, 'ev-pipe-normalized': p.normalized, 'ev-pipe-validated': p.validated,
             'ev-pipe-pass': p.pass, 'ev-pipe-conflict': p.conflict, 'ev-pipe-stale': p.stale,
-            'ev-pipe-duplicate': p.duplicate, 'ev-pipe-needmore': p.need_more
+            'ev-pipe-duplicate': p.duplicate, 'ev-pipe-needmore': p.need_more, 'ev-pipe-rejected': p.rejected
           };
           Object.keys(map).forEach(id => setEl(id, map[id] !== undefined ? map[id] : '—'));
         },
         renderCollectors(collectors) {
           if (!collectors.length) {
-            htmlEl('tbody-collector-perf', '<tr><td colspan="4" style="text-align:center;color:var(--text-gray)">Belum ada data collector</td></tr>');
+            htmlEl('tbody-collector-perf', '<tr><td colspan="4" style="text-align:center;color:var(--txt2)">Belum ada data collector</td></tr>');
             return;
           }
           htmlEl('tbody-collector-perf', collectors.map(c => {
@@ -162,7 +212,9 @@ Object.assign(window.Panels, {
           this.renderLogs((this._lastPayload && this._lastPayload.logs) || []);
         },
         exportBundle() {
-          const bundle = this._lastDetail || this._lastPayload;
+          const detailCard = document.getElementById('card-evidence-detail');
+          const detailVisible = detailCard && detailCard.style.display !== 'none';
+          const bundle = (detailVisible && this._lastDetail) ? this._lastDetail : this._lastPayload;
           const n = this._notify();
           if (!bundle) {
             if (n && n.toast) n.toast('⚠️ Export Evidence', 'Belum ada data bukti untuk diekspor.', 'warn', 3000);
@@ -171,15 +223,15 @@ Object.assign(window.Panels, {
           const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
-          const incTag = (this._lastDetail && this._lastDetail.incident && this._lastDetail.incident.incident_id)
-            ? `inc_${this._lastDetail.incident.incident_id}` : 'all';
+          const incTag = (detailVisible && this._lastDetail && this._lastDetail.incident && this._lastDetail.incident.incident_id)
+            ? `inc_${String(this._lastDetail.incident.incident_id).replace(/[^A-Za-z0-9_-]/g, '_')}` : 'all';
           a.href = url;
           a.download = `evidence_audit_bundle_${incTag}_${Date.now()}.json`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
           URL.revokeObjectURL(url);
-          if (n && n.toast) n.toast('✅ Evidence Bundle Exported', `Paket bukti forensik (${incTag}) berhasil diunduh.`, 'ok', 3500);
+          if (n && n.toast) n.toast('✅ Evidence Bundle Exported', `Paket bukti forensik (${this._esc(incTag)}) berhasil diunduh.`, 'ok', 3500);
         },
         renderLogs(logs) {
           const filtered = (logs || []).filter(l => {
@@ -187,17 +239,20 @@ Object.assign(window.Panels, {
               return false;
             }
             if (this._activeQueryFilter) {
-              const hay = `${l.trace_id || ''} ${l.source || ''} ${l.host || ''} ${l.status || ''} ${l.decision_reason || ''}`.toLowerCase();
+              const hay = `${l.trace_id || ''} ${l.incident_id || ''} ${l.source || ''} ${l.host || ''} ${l.status || ''} ${l.decision_reason || ''}`.toLowerCase();
               if (!hay.includes(this._activeQueryFilter)) return false;
             }
             return true;
           });
           if (!filtered.length) {
-            htmlEl('tbody-evidence-explorer', '<tr><td colspan="8" style="text-align:center;color:var(--text-gray)">Belum ada jejak bukti yang cocok dengan filter</td></tr>');
+            htmlEl('tbody-evidence-explorer', '<tr><td colspan="8" style="text-align:center;color:var(--txt2)">Belum ada jejak bukti yang cocok dengan filter</td></tr>');
             return;
           }
           htmlEl('tbody-evidence-explorer', filtered.map(l => {
-            const clickable = l.incident_id ? `style="cursor:pointer" onclick="Panels.evidence.showDetail('${this._esc(l.incident_id)}')"` : '';
+            const safeInc = this._esc(String(l.incident_id || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+            const clickable = l.incident_id ? `style="cursor:pointer" onclick="Panels.evidence.showDetail('${safeInc}')"` : '';
+            const qVal = Math.min(100, Math.max(0, this._num(l.quality)));
+            const cVal = Math.min(100, Math.max(0, this._num(l.confidence)));
             return `
               <tr ${clickable}>
                 <td><code style="font-size:11px;color:var(--purple2)">${this._esc(l.trace_id)}</code></td>
@@ -205,8 +260,8 @@ Object.assign(window.Panels, {
                 <td><b>${this._esc(l.host)}</b></td>
                 <td><span class="tag ${this._STATUS_TAG[l.status] || 'tag-gray'}">${this._esc(l.status)}</span></td>
                 <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${this._esc(l.decision_reason)}">${this._esc(l.decision_reason)}</td>
-                <td><b style="color:var(--green2)">${this._num(l.quality).toFixed(0)}%</b></td>
-                <td><b style="color:var(--blue2)">${this._num(l.confidence).toFixed(0)}%</b></td>
+                <td><b style="color:var(--green2)">${qVal.toFixed(0)}%</b></td>
+                <td><b style="color:var(--blue2)">${cVal.toFixed(0)}%</b></td>
                 <td><small style="color:var(--txt3)">${this._esc(l.age)}</small></td>
               </tr>`;
           }).join(''));
@@ -218,40 +273,43 @@ Object.assign(window.Panels, {
           const tb = document.getElementById('evidence-audit-detail-tbody');
           if (!card || !tl || !tb) return;
           card.style.display = 'block';
-          tl.innerHTML = '<div style="color:var(--text-gray)"><i class="fa-solid fa-spinner fa-spin"></i> Memuat timeline...</div>';
+          tl.innerHTML = '<div style="color:var(--txt2)"><i class="fa-solid fa-spinner fa-spin"></i> Memuat timeline...</div>';
           tb.innerHTML = '';
-          const svc = this._data();
           try {
-            const res = await svc.fetch('/api/evidence_explorer/' + encodeURIComponent(incidentId));
-            if (!res || res.status !== 'success') throw new Error((res && res.message) || 'Detail tidak tersedia');
+            const resp = await this._request('/api/evidence_explorer/' + encodeURIComponent(incidentId));
+            const res = resp.data;
+            if (!resp.ok || !res || res.status !== 'success') {
+              throw new Error((res && (res.message || res.error)) || resp.message || 'Detail tidak tersedia');
+            }
             this._lastDetail = res;
             const timeline = Array.isArray(res.timeline) ? res.timeline : [];
             tl.innerHTML = timeline.length ? timeline.map(t => {
               const isExec = /EXECUTION_EVIDENCE|AUTO_MITIGATE|ACTION_EXECUTED/.test(t.type || '');
-              const isPost = /POST_REMEDIATION_EVIDENCE|VERIFICATION_SUCCESS/.test(t.type || '');
+              const isPost = /POST_REMEDIATION_EVIDENCE|VERIFICATION_SUCCESS|VERIFICATION_PASSED/.test(t.type || '');
               const color = isPost ? 'var(--green)' : isExec ? 'var(--blue)' : 'var(--purple)';
               return `
                 <div style="position:relative;">
                   <span style="position:absolute;left:-27px;top:3px;width:12px;height:12px;border-radius:50%;background:${color};"></span>
-                  <div style="font-size:11px;color:var(--txt3)">${this._esc(new Date(t.at).toLocaleString('id-ID'))} · ${this._esc(t.source)}</div>
+                  <div style="font-size:11px;color:var(--txt3)">${this._esc(this._fmtDate(t.at))} · ${this._esc(t.source)}</div>
                   <div style="font-weight:600;color:${color}">${this._esc(t.type)}</div>
                   <div style="font-size:12px;color:var(--txt2);word-break:break-word">${this._esc(t.summary)}</div>
                 </div>`;
-            }).join('') : '<div style="color:var(--text-gray)">Belum ada event pada timeline insiden ini.</div>';
+            }).join('') : '<div style="color:var(--txt2)">Belum ada event pada timeline insiden ini.</div>';
 
             const inc = res.incident || {};
             const state = res.state || {};
             const r6 = res.rule6 || {};
-            const fmt = v => (v ? new Date(v).toLocaleString('id-ID') : '—');
-            const r6ok = r6.bound || r6.decision_passed;
+            const r6ok = Boolean(r6.bound && !r6.asset_mismatch);
+            const rawConf = inc.confidence !== undefined && inc.confidence !== null ? this._num(inc.confidence) : null;
+            const confStr = rawConf !== null ? `${Math.min(100, Math.max(0, rawConf <= 1 && rawConf > 0 ? rawConf * 100 : rawConf)).toFixed(0)}%` : '—';
             const rows = [
-              ['Incident', `#${inc.incident_id} · ${inc.device_name || '—'}`],
+              ['Incident', `#${inc.incident_id || incidentId} · ${inc.device_name || r6.target_asset || '—'}`],
               ['Flag / Layer', `${inc.flag || '—'} · L${inc.layer || '?'}`],
-              ['Confidence', inc.confidence !== undefined && inc.confidence !== null ? `${(this._num(inc.confidence) <= 1 ? this._num(inc.confidence) * 100 : this._num(inc.confidence)).toFixed(0)}%` : '—'],
+              ['Confidence', confStr],
               ['State (incident_states)', state.status || inc.raw_status || '—'],
-              ['Verification Time', fmt(inc.verification_time)],
-              ['T_exec (execution_evidence)', fmt(r6.exec_at)],
-              ['T_post (post_remediation_evidence)', fmt(r6.post_at)],
+              ['Verification Time', this._fmtDate(inc.verification_time)],
+              ['T_exec (execution_evidence)', this._fmtDate(r6.exec_at)],
+              ['T_post (post_remediation_evidence)', this._fmtDate(r6.post_at)],
               ['HITL Approvals', res.approvals !== undefined ? res.approvals : 0],
               ['Audit Hash (SHA-256)', res.audit_hash ? `${res.audit_hash.slice(0, 24)}…` : '—'],
               ['Evidence', inc.evidence || '—']
@@ -262,7 +320,7 @@ Object.assign(window.Panels, {
           } catch (e) {
             tl.innerHTML = `<div style="color:var(--red)">Gagal memuat detail: ${this._esc(e.message)}</div>`;
             const n = this._notify();
-            if (n && n.toast) n.toast('❌ Evidence Detail', e.message, 'err', 4000);
+            if (n && n.toast) n.toast('❌ Evidence Detail', this._esc(e.message), 'crit', 4000);
           }
         },
         drawGraph(graphData) {
@@ -274,12 +332,12 @@ Object.assign(window.Panels, {
           const rawEdges = (graphData && Array.isArray(graphData.edges)) ? graphData.edges : [];
 
           if (rawNodes.length === 0) {
-            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--text-gray);font-weight:600;"><i class="fa-solid fa-circle-info" style="margin-right:8px"></i> Belum ada relasi bukti</div>';
+            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--txt2);font-weight:600;"><i class="fa-solid fa-circle-info" style="margin-right:8px"></i> Belum ada relasi bukti</div>';
             return;
           }
 
           if (typeof vis === 'undefined') {
-            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--text-gray);font-weight:600;"><i class="fa-solid fa-triangle-exclamation" style="margin-right:8px"></i> Library visualisasi (vis-network) tidak tersedia</div>';
+            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--txt2);font-weight:600;"><i class="fa-solid fa-triangle-exclamation" style="margin-right:8px"></i> Library visualisasi (vis-network) tidak tersedia</div>';
             return;
           }
           container.innerHTML = '';
@@ -303,36 +361,119 @@ Object.assign(window.Panels, {
       kgraph: {
         _network: null,
         _graphData: null,
+        _STAGES: ['NEW', 'VALIDATING', 'GRAPH_BUILT', 'RANKING', 'RAG_RUNNING', 'LLM_RUNNING', 'EVIDENCE_CHECK', 'APPROVED', 'CLOSED'],
+        _esc(v) {
+          return String(v === undefined || v === null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        },
+        _data() {
+          return window.Services.Data || (typeof DataService !== 'undefined' ? DataService : null);
+        },
         _notify() {
-          return (window.UI && window.UI.Atoms && window.UI.Atoms.Notify) || (typeof Notify !== 'undefined' ? Notify : null);
+          return (window.UI && window.UI.Molecules && window.UI.Molecules.Notify) ||
+                 (window.UI && window.UI.Atoms && window.UI.Atoms.Notify) ||
+                 (typeof Notify !== 'undefined' ? Notify : null);
+        },
+        async _request(url, opts) {
+          const svc = this._data();
+          if (!svc) {
+            return { ok: false, status: 0, data: null, message: 'DataService tidak tersedia' };
+          }
+          if (typeof svc.fetchWithStatus === 'function') {
+            return await svc.fetchWithStatus(url, opts);
+          }
+          const data = await svc.fetch(url, opts);
+          return {
+            ok: Boolean(data),
+            status: data ? 200 : 500,
+            data,
+            message: data ? '' : 'Tidak ada respons dari server'
+          };
+        },
+        renderStepper(activeStage) {
+          const container = document.getElementById('kg-stepper-container');
+          if (!container) return;
+          const stageUp = String(activeStage || 'GRAPH_BUILT').toUpperCase();
+          let activeIdx = this._STAGES.indexOf(stageUp);
+          if (activeIdx < 0) activeIdx = 2;
+          const isTerminal = stageUp === 'CLOSED';
+          container.innerHTML = this._STAGES.map((st, idx) => {
+            if (isTerminal || idx < activeIdx) {
+              return `<span class="tag tag-green"><i class="fa-solid fa-circle-check"></i> ${this._esc(st)}</span>`;
+            }
+            if (idx === activeIdx) {
+              return `<span class="tag tag-blue"><i class="fa-solid fa-circle-dot"></i> ${this._esc(st)}</span>`;
+            }
+            return `<span class="tag tag-gray">${this._esc(st)}</span>`;
+          }).join(' ➔ ');
+        },
+        _renderErrorState(msg, isAuth) {
+          const col = isAuth ? 'var(--orange)' : 'var(--red)';
+          const icon = isAuth ? 'fa-lock' : 'fa-triangle-exclamation';
+          const mapEl = document.getElementById('kgraph-network-map');
+          if (mapEl) {
+            mapEl.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:${col};font-weight:600;padding:16px;text-align:center;"><i class="fa-solid ${icon}" style="margin-right:8px"></i> ${this._esc(msg)}</div>`;
+          }
+          const tb = document.getElementById('kg-centrality-tbody');
+          if (tb) {
+            tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:${col};">${this._esc(msg)}</td></tr>`;
+          }
+          const rp = document.getElementById('kg-rca-path');
+          if (rp) {
+            rp.innerHTML = `<div style="color:${col}">${this._esc(msg)}</div>`;
+          }
         },
         async load(silent = false) {
           try {
-            const res = await (window.Services.Data || DataService).fetch('/api/knowledge_graph');
-            if (res) {
-              const prevCount = (this._graphData && this._graphData.graph && Array.isArray(this._graphData.graph.nodes)) ? this._graphData.graph.nodes.length : -1;
-              const newCount = (res.graph && Array.isArray(res.graph.nodes)) ? res.graph.nodes.length : 0;
-              this._graphData = res;
-              if (res.metrics) {
-                setEl('kg-nodes', Number(res.metrics.nodes || 0).toLocaleString());
-                setEl('kg-edges', Number(res.metrics.relationships || 0).toLocaleString());
-                setEl('kg-criticality', Number(res.metrics.critical || 0).toLocaleString());
-                setEl('kg-coverage', res.metrics.coverage || '—');
+            const resp = await this._request('/api/knowledge_graph');
+            if (!resp.ok || !resp.data) {
+              if (resp.status === 403) {
+                const msg = (resp.data && (resp.data.message || resp.data.error)) || 'Akses Ditolak (403): Role Anda tidak memiliki izin view_kgraph.';
+                this._renderErrorState(msg, true);
+                return;
               }
-              if (res.topology && res.topology.version) {
-                setEl('kg-version-tag', res.topology.version);
+              if (resp.status === 401) {
+                this._renderErrorState('Sesi autentikasi berakhir — silakan login kembali.', true);
+                return;
               }
-              if (res.active_incident) {
-                setEl('kg-active-incident-id', res.active_incident);
-              }
-              if (!silent || !this._network || prevCount !== newCount) {
-                this.drawGraph(res);
-              }
-              this.renderRcaPath(res.rca_path || []);
-              this.renderCentrality(res.centrality || []);
+              throw new Error(resp.message || ('HTTP ' + resp.status));
             }
+            const res = resp.data;
+            const prevCount = (this._graphData && this._graphData.graph && Array.isArray(this._graphData.graph.nodes)) ? this._graphData.graph.nodes.length : -1;
+            const newCount = (res.graph && Array.isArray(res.graph.nodes)) ? res.graph.nodes.length : 0;
+            this._graphData = res;
+            if (res.metrics) {
+              setEl('kg-nodes', Number(res.metrics.nodes || 0).toLocaleString());
+              setEl('kg-edges', Number(res.metrics.relationships || 0).toLocaleString());
+              setEl('kg-criticality', Number(res.metrics.critical || 0).toLocaleString());
+              setEl('kg-coverage', res.metrics.coverage || '—');
+            }
+            if (res.topology) {
+              if (res.topology.version) setEl('kg-version-tag', res.topology.version);
+              const streamEl = document.getElementById('kg-stream-status');
+              if (streamEl) {
+                const natsOk = res.topology.nats_connected !== false;
+                streamEl.style.color = natsOk ? 'var(--green)' : 'var(--orange)';
+                streamEl.textContent = natsOk
+                  ? `NATS Active · Sync ${res.topology.last_sync || 'live'}`
+                  : `PostgreSQL Direct · Sync ${res.topology.last_sync || 'live'}`;
+              }
+            }
+            if (res.active_incident) {
+              setEl('kg-active-incident-id', res.active_incident);
+            }
+            this.renderStepper(res.state_machine || 'GRAPH_BUILT');
+            if (!silent || !this._network || prevCount !== newCount) {
+              this.drawGraph(res);
+            }
+            this.renderRcaPath(res.rca_path || []);
+            this.renderCentrality(res.centrality || []);
           } catch (e) {
             console.error('Failed to load Knowledge Graph:', e);
+            if (!this._graphData) {
+              this._renderErrorState('Gagal memuat Knowledge Graph: ' + (e.message || 'Unknown error'), false);
+            }
           }
           window.ActiveIntervals = window.ActiveIntervals || {};
           if (!window.ActiveIntervals.kgraph_live) {
@@ -352,12 +493,12 @@ Object.assign(window.Panels, {
           const edgesData = (res && res.graph && Array.isArray(res.graph.edges)) ? res.graph.edges : [];
 
           if (nodesData.length === 0) {
-            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--text-gray);font-weight:600;"><i class="fa-solid fa-circle-info" style="margin-right:8px"></i> Belum ada node Knowledge Graph</div>';
+            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--txt2);font-weight:600;"><i class="fa-solid fa-circle-info" style="margin-right:8px"></i> Belum ada node Knowledge Graph</div>';
             return;
           }
 
           if (typeof vis === 'undefined') {
-            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--text-gray);font-weight:600;"><i class="fa-solid fa-triangle-exclamation" style="margin-right:8px"></i> Library visualisasi (vis-network) tidak tersedia</div>';
+            container.innerHTML = '<div style="display:flex;height:100%;align-items:center;justify-content:center;color:var(--txt2);font-weight:600;"><i class="fa-solid fa-triangle-exclamation" style="margin-right:8px"></i> Library visualisasi (vis-network) tidak tersedia</div>';
             return;
           }
           container.innerHTML = '';
@@ -394,11 +535,35 @@ Object.assign(window.Panels, {
               const impactPanel = document.getElementById('kg-impact-panel');
               if (impactPanel) impactPanel.style.display = 'block';
               setEl('kg-sel-node', node ? node.label.replace(/\n/g, ' ') : nodeId);
-              const downstream = edgesData.filter(e => e.from === nodeId).map(e => e.to);
-              const upstream = edgesData.filter(e => e.to === nodeId).map(e => e.from);
-              setEl('kg-blast-radius', downstream.length ? `${downstream.length} node terdampak (${downstream.join(', ')})` : '0 node hilir');
-              setEl('kg-upstream', upstream.length ? upstream.join(', ') : 'Root / Mandiri');
-              setEl('kg-missing', (downstream.length === 0 && upstream.length === 0) ? 'Node terisolasi — jalankan Sync Topology untuk memperbarui relasi.' : 'Topologi terhubung penuh.');
+
+              // Semantic dependency evaluation:
+              // - For DEPENDS_ON / STORED_ON / CONNECTED_TO: `from` depends on `to`.
+              //   If `nodeId` fails, any node that depends on `nodeId` (`e.to === nodeId` for depends_on/stored_on/connected_to,
+              //   or `e.from === nodeId` for hosts/routes_to/uplink/trunk) is in its Blast Radius.
+              const impactedSet = new Set();
+              const providerSet = new Set();
+              edgesData.forEach(e => {
+                const rel = String(e.relationship || '').toUpperCase();
+                const isForwardFlow = /HOSTS|ROUTES_TO|UPLINK|TRUNK|ACCESSES/.test(rel);
+                if (e.to === nodeId) {
+                  if (isForwardFlow) {
+                    providerSet.add(e.from);
+                  } else {
+                    impactedSet.add(e.from);
+                  }
+                } else if (e.from === nodeId) {
+                  if (isForwardFlow) {
+                    impactedSet.add(e.to);
+                  } else {
+                    providerSet.add(e.to);
+                  }
+                }
+              });
+              const impacted = Array.from(impactedSet);
+              const providers = Array.from(providerSet);
+              setEl('kg-blast-radius', impacted.length ? `${impacted.length} node terdampak (${impacted.join(', ')})` : '0 node terdampak langsung');
+              setEl('kg-upstream', providers.length ? providers.join(', ') : 'Root / Provider Mandiri');
+              setEl('kg-missing', (impacted.length === 0 && providers.length === 0) ? 'Node terisolasi — klik Sync Topology untuk memperbarui relasi.' : 'Topologi terhubung penuh.');
             }
           });
         },
@@ -406,54 +571,71 @@ Object.assign(window.Panels, {
           const rcaPath = document.getElementById('kg-rca-path');
           if (!rcaPath) return;
           if (!Array.isArray(pathData) || pathData.length === 0) {
-            rcaPath.innerHTML = '<div style="color:var(--text-gray)">Belum ada jalur RCA aktif.</div>';
+            rcaPath.innerHTML = '<div style="color:var(--txt2)">Belum ada jalur RCA aktif.</div>';
             return;
           }
-          rcaPath.innerHTML = pathData.map(item => `
-            <div style="padding:4px; border-left:2px solid ${item.status === 'CRITICAL' ? 'var(--red)' : 'var(--blue)'}; ${item.status === 'CRITICAL' ? 'background:rgba(239,68,68,0.1);' : ''}">
-              ${item.status === 'CRITICAL' ? '<b>' + item.node + ' (' + item.relationship + ')</b>' : item.node}
-            </div>
-            ${item.relationship && item.status !== 'CRITICAL' ? `<div style="padding:0 0 0 10px; color:var(--text-gray);"><i class="fa-solid fa-arrow-down"></i> <span style="font-size:0.75rem">${item.relationship}</span></div>` : ''}
-          `).join('');
+          rcaPath.innerHTML = pathData.map(item => {
+            const isCrit = item.status === 'CRITICAL';
+            const isDeg = item.status === 'DEGRADED';
+            const borderCol = isCrit ? 'var(--red)' : isDeg ? 'var(--orange)' : 'var(--blue)';
+            const bgCol = isCrit ? 'background:rgba(239,68,68,0.12);' : isDeg ? 'background:rgba(245,158,11,0.10);' : '';
+            const nodeText = this._esc(item.node || '—');
+            const relText = this._esc(item.relationship || '');
+            return `
+              <div style="padding:4px 8px; border-left:3px solid ${borderCol}; ${bgCol}">
+                ${isCrit ? `<b>${nodeText} (${relText})</b>` : `<span>${nodeText}</span>`}
+              </div>
+              ${relText && !isCrit ? `<div style="padding:0 0 0 10px; color:var(--txt2);"><i class="fa-solid fa-arrow-down"></i> <span style="font-size:0.75rem">${relText}</span></div>` : ''}
+            `;
+          }).join('');
         },
         renderCentrality(centralityData) {
           const tbody = document.getElementById('kg-centrality-tbody');
           if (!tbody) return;
           if (!Array.isArray(centralityData) || centralityData.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-gray);">Belum ada data centrality graph.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--txt2);">Belum ada data centrality graph.</td></tr>';
             return;
           }
-          const esc = (v) => {
-            if (v === null || v === undefined) return '';
-            return String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-          };
           tbody.innerHTML = centralityData.map(c => `
             <tr>
-              <td><code>${esc(c.node_id)}</code></td>
-              <td><span class="tag tag-blue">${esc(c.layer)}</span></td>
+              <td><code>${this._esc(c.node_id)}</code></td>
+              <td><span class="tag tag-blue">${this._esc(c.layer)}</span></td>
               <td>${Number(c.pagerank || 0).toFixed(3)}</td>
               <td>${Number(c.betweenness || 0).toFixed(3)}</td>
-              <td><span style="color:var(--green)">${esc(c.confidence || '95.0%')}</span></td>
+              <td><span style="color:var(--green)">${this._esc(c.confidence || '95.0%')}</span></td>
             </tr>
           `).join('');
         },
-        openRollbackModal() {
+        async openRollbackModal() {
           const n = this._notify();
-          if (n && n.toast) n.toast('🕒 Topology Snapshot', 'Mengambil versi stabil terakhir dari Knowledge Graph...', 'info', 3000);
-          this.load();
+          try {
+            if (n && n.toast) n.toast('🕒 Rollback Topology', 'Memulihkan snapshot versi stabil Knowledge Graph...', 'info', 2500);
+            const resp = await this._request('/api/knowledge_graph/rollback', { method: 'POST', body: JSON.stringify({}) });
+            const res = resp.data;
+            if (!resp.ok || !res || res.status !== 'success') {
+              throw new Error((res && (res.message || res.error)) || resp.message || 'Gagal melakukan rollback topologi');
+            }
+            if (n && n.toast) n.toast('✅ Rollback Berhasil', this._esc(res.message || 'Versi topologi berhasil dipulihkan.'), 'ok', 4000);
+            await this.load();
+          } catch (e) {
+            console.error('Failed to rollback Knowledge Graph:', e);
+            if (n && n.toast) n.toast('❌ Rollback Gagal', this._esc(e.message || 'Error'), 'crit', 4000);
+          }
         },
         async triggerDiscovery() {
           const n = this._notify();
           try {
-            if (n && n.toast) n.toast('📡 Discovery Triggered', 'Initiating live network & topology discovery scan...', 'info', 3000);
-            const res = await (window.Services.Data || DataService).fetch('/api/knowledge_graph/discovery', { method: 'POST' });
-            if (res && res.status === 'success') {
-              if (n && n.toast) n.toast('✅ Discovery Complete', res.message, 'ok', 4000);
-              this.load();
+            if (n && n.toast) n.toast('📡 Discovery Triggered', 'Menjalankan sinkronisasi & discovery topologi live...', 'info', 2500);
+            const resp = await this._request('/api/knowledge_graph/discovery', { method: 'POST', body: JSON.stringify({}) });
+            const res = resp.data;
+            if (!resp.ok || !res || res.status !== 'success') {
+              throw new Error((res && (res.message || res.error)) || resp.message || 'Gagal menjalankan discovery topologi');
             }
+            if (n && n.toast) n.toast('✅ Discovery Complete', this._esc(res.message), 'ok', 4000);
+            await this.load();
           } catch (e) {
             console.error('Failed to trigger discovery:', e);
-            if (n && n.toast) n.toast('❌ Error', e.message, 'err', 4000);
+            if (n && n.toast) n.toast('❌ Discovery Gagal', this._esc(e.message || 'Error'), 'crit', 4000);
           }
         }
       },

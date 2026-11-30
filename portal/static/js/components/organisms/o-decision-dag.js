@@ -96,11 +96,24 @@ var DecisionDAGEngine = {
     }
   },
 
+  showNodeDetails(idx) {
+    const n = (this._rawNodes || [])[idx];
+    if (!n) return;
+    const esc = window._esc || (s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    Notify.toast(
+      esc(String(n.type || 'NODE').toUpperCase()),
+      esc(String(n.details || n.label || '')).replace(/\r?\n/g, '<br/>'),
+      'info',
+      6000
+    );
+  },
+
   _renderGraph() {
     const edgesEl = document.getElementById('decision-dag-edges');
     const nodesEl = document.getElementById('decision-dag-nodes');
     if (!edgesEl || !nodesEl) return;
 
+    const esc = window._esc || (s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
     const nodes = this._rawNodes || [];
     const edges = this._rawEdges || [];
 
@@ -125,16 +138,16 @@ var DecisionDAGEngine = {
       <line x1="${fn.x}" y1="${fn.y}" x2="${tn.x}" y2="${tn.y}" stroke="${strokeColor}" stroke-width="2" opacity="0.85" marker-end="url(#decision-arrowhead)" stroke-dasharray="6,4">
         <animate attributeName="stroke-dashoffset" from="0" to="-20" dur="1.2s" repeatCount="indefinite"/>
       </line>
-      <text x="${(fn.x + tn.x) / 2}" y="${(fn.y + tn.y) / 2 - 7}" font-size="8.5" font-family="Inter,sans-serif" font-weight="700" fill="var(--txt1)" text-anchor="middle">${e.label || ''}</text>
+      <text x="${(fn.x + tn.x) / 2}" y="${(fn.y + tn.y) / 2 - 7}" font-size="8.5" font-family="Inter,sans-serif" font-weight="700" fill="var(--txt1)" text-anchor="middle">${esc(e.label || '')}</text>
     </g>
   `;
     }).join('');
 
-    nodesEl.innerHTML = nodes.map(n => {
+    nodesEl.innerHTML = nodes.map((n, idx) => {
       const coords = nodeCoords[n.id];
       if (!coords) return '';
 
-      const lines = n.label.split('\n');
+      const lines = String(n.label || '').split('\n');
       let color = '#311042';
       let stroke = '#d946ef';
 
@@ -162,10 +175,10 @@ var DecisionDAGEngine = {
       }
 
       return `
-    <g class="dag-node" transform="translate(${coords.x},${coords.y})" style="cursor:pointer;" onclick="Notify.toast('${n.type.toUpperCase()}', \`${n.details.replace(/`/g, '\\`').replace(/\\n/g, '<br/>')}\`, 'info', 6000)" title="${n.details || n.label}">
+    <g class="dag-node" transform="translate(${coords.x},${coords.y})" style="cursor:pointer;" onclick="DecisionDAGEngine.showNodeDetails(${Number(idx)})" title="${esc(n.details || n.label)}">
       <rect x="-55" y="-22" width="110" height="44" rx="8" fill="${color}" stroke="${stroke}" stroke-width="1.8" opacity="0.95" />
       ${lines.map((l, i) => {
-        return `<text text-anchor="middle" dy="${lines.length > 1 ? (i === 0 ? -6 : 9) : 5}" font-size="8" font-family="Inter,sans-serif" font-weight="600" fill="white">${l}</text>`;
+        return `<text text-anchor="middle" dy="${lines.length > 1 ? (i === 0 ? -6 : 9) : 5}" font-size="8" font-family="Inter,sans-serif" font-weight="600" fill="white">${esc(l)}</text>`;
       }).join('')}
     </g>
   `;

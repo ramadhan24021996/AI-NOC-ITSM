@@ -23,13 +23,16 @@ Cara deploy:
   - Webhook: POST endpoint /webhook/telegram → handle_webhook_request()
   - Long-poll: JarvisTelegramGateway().start_polling() (thread terpisah)
 """
+import hmac
 import json
 import logging
 import os
+import re
 import threading
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from collections import OrderedDict, deque
+from typing import Any, Deque, Dict, List, Optional
 from dataclasses import dataclass
 
 from SERVER.contracts.schemas import IncidentQueryContract
@@ -46,6 +49,8 @@ class TelegramBotAdapter(ABC):
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 ALLOWED_IDS_RAW = os.getenv("TELEGRAM_ALLOWED_IDS", "")
 ALLOWED_IDS: List[int] = [int(x.strip()) for x in ALLOWED_IDS_RAW.split(",") if x.strip().isdigit()]
+ADMIN_IDS_RAW = os.getenv("TELEGRAM_ADMIN_IDS", "")
+ADMIN_IDS: List[int] = [int(x.strip()) for x in ADMIN_IDS_RAW.split(",") if x.strip().isdigit()]
 
 # Keyword yang mengaktifkan JARVIS via Telegram
 WAKE_WORDS_TG = ["jarvis", "jv", "ai noc", "ainoc"]
@@ -78,15 +83,45 @@ class JarvisTelegramGateway(TelegramBotAdapter):
     Menggunakan httpx (jika tersedia) atau urllib untuk HTTP calls ke Telegram API.
     """
 
-    def __init__(self, jarvis_runtime=None, hitl_feedback=None):
+    _VALID_INCIDENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+    _MAX_WEBHOOK_BODY_BYTES = 256 * 1024
+    _MAX_SEEN_UPDATES = 4096
+
+    def __init__(
+        self,
+        jarvis_runtime=None,
+        hitl_feedback=None,
+        allowed_ids: Optional[List[int]] = None,
+        admin_ids: Optional[List[int]] = None,
+        webhook_secret: Optional[str] = None,
+        max_requests_per_min: int = 30,
+        redis_client=None,
+    ):
         """
         Args:
             jarvis_runtime: Optional JarvisPresentationRuntime instance.
                             Jika None, hanya parse dan log (useful untuk testing).
             hitl_feedback: Optional JarvisHITLFeedback instance.
+            allowed_ids: Optional explicit Telegram user_id allowlist. Defaults to TELEGRAM_ALLOWED_IDS env.
+            admin_ids: Optional explicit Telegram user_id allowlist for privileged HITL APPROVE/REJECT callbacks.
+                       Defaults to TELEGRAM_ADMIN_IDS env (fail-closed if empty).
+            webhook_secret: Optional Telegram secret token for webhook header validation.
+            max_requests_per_min: Per-user sliding-window rate limit (default 30/min).
+            redis_client: Optional Redis client supporting `set(key, val, nx=True, ex=86400)` for durable
+                          cross-restart/cross-replica update_id anti-replay persistence.
         """
         self.bot_token = BOT_TOKEN
-        self.allowed_ids = ALLOWED_IDS
+        self.allowed_ids = [
+            uid for uid in (list(allowed_ids) if allowed_ids is not None else list(ALLOWED_IDS))
+            if isinstance(uid, int) and not isinstance(uid, bool) and uid > 0
+        ]
+        self.admin_ids = [
+            uid for uid in (list(admin_ids) if admin_ids is not None else list(ADMIN_IDS))
+            if isinstance(uid, int) and not isinstance(uid, bool) and uid > 0
+        ]
+        self.webhook_secret = (webhook_secret if webhook_secret is not None else os.getenv("TELEGRAM_WEBHOOK_SECRET", "")).strip()
+        self.max_requests_per_min = max(1, int(max_requests_per_min))
+        self.redis_client = redis_client
         self.jarvis_runtime = jarvis_runtime
         self.hitl_feedback = hitl_feedback
         from SERVER.jarvis.command.intent_router import JarvisCommandIntentRouter
@@ -94,51 +129,122 @@ class JarvisTelegramGateway(TelegramBotAdapter):
         self._api_base = f"https://api.telegram.org/bot{self.bot_token}"
         self._last_update_id = 0
         self._running = False
+        self._state_lock = threading.Lock()
+        self._seen_update_ids: "OrderedDict[int, float]" = OrderedDict()
+        self._user_rate_windows: Dict[int, Deque[float]] = {}
         logger.info(
             f"[TelegramGateway] Initialized. "
-            f"Allowed IDs: {self.allowed_ids or 'ALL (open)'}"
+            f"Allowed IDs: {len(self.allowed_ids)}, Admin IDs: {len(self.admin_ids)} "
+            f"(fail-closed={len(self.allowed_ids) == 0}, redis_replay={self.redis_client is not None})"
         )
+
+    @staticmethod
+    def _is_strict_int(val: Any) -> bool:
+        return isinstance(val, int) and not isinstance(val, bool)
+
+    def _is_authorized_sender(self, msg: TelegramMessage) -> bool:
+        """Fail-closed ACL: requires strict positive integer msg.user_id in allowed_ids."""
+        if not self.allowed_ids:
+            return False
+        if not self._is_strict_int(msg.user_id) or msg.user_id <= 0:
+            return False
+        return msg.user_id in self.allowed_ids
+
+    def _is_admin_sender(self, msg: TelegramMessage) -> bool:
+        """Fail-closed Admin ACL: privileged HITL APPROVE/REJECT require msg.user_id in admin_ids."""
+        if not self.admin_ids:
+            return False
+        if not self._is_strict_int(msg.user_id) or msg.user_id <= 0:
+            return False
+        return msg.user_id in self.admin_ids
+
+    def _check_replay_and_rate_limit(self, msg: TelegramMessage) -> Optional[str]:
+        if not self._is_strict_int(msg.update_id) or msg.update_id <= 0:
+            return "INVALID_UPDATE_ID"
+
+        if self.redis_client is not None:
+            try:
+                claimed = self.redis_client.set(
+                    f"tg:seen_update:{msg.update_id}", "1", nx=True, ex=86400
+                )
+                if not claimed:
+                    return "DUPLICATE_UPDATE"
+            except Exception as e:
+                logger.error(f"[TelegramGateway] Redis replay store failed (fail-closed): {e}")
+                return "REPLAY_STORE_UNAVAILABLE"
+
+        now = time.monotonic()
+        with self._state_lock:
+            if msg.update_id in self._seen_update_ids:
+                return "DUPLICATE_UPDATE"
+            self._seen_update_ids[msg.update_id] = now
+            while len(self._seen_update_ids) > self._MAX_SEEN_UPDATES:
+                self._seen_update_ids.popitem(last=False)
+
+            uid = msg.user_id
+            window = self._user_rate_windows.setdefault(uid, deque())
+            cutoff = now - 60.0
+            while window and window[0] < cutoff:
+                window.popleft()
+            if len(window) >= self.max_requests_per_min:
+                return "RATE_LIMITED"
+            window.append(now)
+        return None
 
     # ── Update Parser ─────────────────────────────────────────────────────────
 
     def parse_update(self, update_dict: Dict[str, Any]) -> Optional[TelegramMessage]:
-        """Parse Telegram update dict → TelegramMessage."""
+        """Parse Telegram update dict → TelegramMessage with strict non-bool integer validation."""
         try:
-            update_id = update_dict.get("update_id", 0)
+            if not isinstance(update_dict, dict):
+                return None
+            update_id = update_dict.get("update_id")
+            if not self._is_strict_int(update_id) or update_id <= 0:
+                return None
 
             # Callback query (inline keyboard button click)
             if "callback_query" in update_dict:
                 cq = update_dict["callback_query"]
+                if not isinstance(cq, dict):
+                    return None
                 chat = cq.get("message", {}).get("chat", {})
                 from_user = cq.get("from", {})
+                chat_id = chat.get("id")
+                user_id = from_user.get("id")
+                if not self._is_strict_int(chat_id) or not self._is_strict_int(user_id) or user_id <= 0:
+                    return None
                 return TelegramMessage(
                     update_id=update_id,
-                    chat_id=chat.get("id", 0),
-                    user_id=from_user.get("id", 0),
-                    username=from_user.get("username", "unknown"),
-                    text=cq.get("data", ""),
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    username=str(from_user.get("username", "unknown")),
+                    text=str(cq.get("data", "")),
                     is_callback=True,
-                    callback_data=cq.get("data", ""),
-                    callback_query_id=cq.get("id", ""),
-                    message_id=cq.get("message", {}).get("message_id", 0),
+                    callback_data=str(cq.get("data", "")),
+                    callback_query_id=str(cq.get("id", "")),
+                    message_id=int(cq.get("message", {}).get("message_id", 0) or 0),
                 )
 
             # Regular message
             msg = update_dict.get("message", {})
-            if not msg:
+            if not isinstance(msg, dict) or not msg:
                 return None
             chat = msg.get("chat", {})
             from_user = msg.get("from", {})
-            text = msg.get("text", "").strip()
+            chat_id = chat.get("id")
+            user_id = from_user.get("id")
+            if not self._is_strict_int(chat_id) or not self._is_strict_int(user_id) or user_id <= 0:
+                return None
+            text = str(msg.get("text", "")).strip()
             if not text:
                 return None
             return TelegramMessage(
                 update_id=update_id,
-                chat_id=chat.get("id", 0),
-                user_id=from_user.get("id", 0),
-                username=from_user.get("username", "unknown"),
+                chat_id=chat_id,
+                user_id=user_id,
+                username=str(from_user.get("username", "unknown")),
                 text=text,
-                message_id=msg.get("message_id", 0),
+                message_id=int(msg.get("message_id", 0) or 0),
             )
         except Exception as e:
             logger.warning(f"[TelegramGateway] Parse update failed: {e}")
@@ -167,8 +273,8 @@ class JarvisTelegramGateway(TelegramBotAdapter):
 
         return IncidentQueryContract(
             query_id=f"TG-{msg.update_id}",
-            user_id=str(msg.user_id),
-            user_role="noc_operator",
+            user_id=f"TG-UID-{msg.user_id}",
+            user_role="noc_operator" if self._is_authorized_sender(msg) else "viewer",
             query_text=query_text,
             session_id=f"TG-CHAT-{msg.chat_id}",
         )
@@ -189,11 +295,17 @@ class JarvisTelegramGateway(TelegramBotAdapter):
 
         self._last_update_id = msg.update_id
 
-        # Access control
-        if self.allowed_ids and msg.chat_id not in self.allowed_ids:
-            logger.warning(f"[TelegramGateway] Unauthorized chat_id: {msg.chat_id}")
-            self._send_message(msg.chat_id, "⛔ Akses tidak diizinkan.")
+        # Fail-closed Access Control: TELEGRAM_ALLOWED_IDS MUST be configured and authorize sender
+        if not self._is_authorized_sender(msg):
+            logger.warning(f"[TelegramGateway] Unauthorized Telegram access denied: chat_id={msg.chat_id}, user_id={msg.user_id}")
+            self._send_message(msg.chat_id, "⛔ Akses tidak diizinkan (fail-closed ACL).")
             return "UNAUTHORIZED"
+
+        # Bounded replay protection & per-user rate limit
+        guard_err = self._check_replay_and_rate_limit(msg)
+        if guard_err:
+            logger.warning(f"[TelegramGateway] Update rejected ({guard_err}): update_id={msg.update_id}, user_id={msg.user_id}")
+            return guard_err
 
         # Handle callback query (HITL decision buttons)
         if msg.is_callback:
@@ -216,7 +328,7 @@ class JarvisTelegramGateway(TelegramBotAdapter):
         # Intent routing
         intent_result = self.intent_router.classify(query_text)
         logger.info(
-            f"[TelegramGateway] @{msg.username} ({msg.chat_id}): "
+            f"[TelegramGateway] TG-UID-{msg.user_id} ({msg.chat_id}): "
             f"'{query_text[:50]}' → {intent_result.intent.value}"
         )
 
@@ -251,11 +363,20 @@ class JarvisTelegramGateway(TelegramBotAdapter):
 
         for prefix, decision in decision_map.items():
             if data.startswith(prefix):
-                incident_id = data[len(prefix):]
+                if decision in (HITLDecision.APPROVE, HITLDecision.REJECT) and not self._is_admin_sender(msg):
+                    self._answer_callback(
+                        msg.callback_query_id,
+                        "AKSES DITOLAK: Keputusan HITL APPROVE/REJECT memerlukan wewenang Admin.",
+                    )
+                    return "FORBIDDEN_ADMIN_REQUIRED"
+                incident_id = data[len(prefix):].strip()
+                if not self._VALID_INCIDENT_ID_RE.match(incident_id):
+                    self._answer_callback(msg.callback_query_id, "ID insiden tidak valid.")
+                    return "INVALID_CALLBACK_DATA"
                 result = self.hitl_feedback.process_decision(
                     incident_id=incident_id,
                     decision=decision,
-                    operator_id=f"TG-{msg.username}",
+                    operator_id=f"TG-UID-{msg.user_id}",
                 )
                 self._answer_callback(msg.callback_query_id, f"{decision.value}: {incident_id}")
                 self._send_message(msg.chat_id, result.message)
@@ -477,11 +598,21 @@ class JarvisTelegramGateway(TelegramBotAdapter):
         self._running = False
         logger.info("[TelegramGateway] Long-poll stopping.")
 
-    def handle_webhook_request(self, body: bytes) -> str:
+    def handle_webhook_request(self, body: bytes, secret_token: Optional[str] = None) -> str:
         """
         Entry point untuk webhook mode.
         Dipanggil dari web framework handler (FastAPI/Flask/Gin proxy).
+        Enforces fail-closed X-Telegram-Bot-Api-Secret-Token verification.
         """
+        if not self.webhook_secret:
+            logger.error("[TelegramGateway] SECURITY FATAL: TELEGRAM_WEBHOOK_SECRET is not configured.")
+            return "UNAUTHORIZED"
+        if not secret_token or not hmac.compare_digest(secret_token.strip(), self.webhook_secret):
+            logger.warning("[TelegramGateway] Invalid or missing Telegram webhook secret token.")
+            return "UNAUTHORIZED"
+        if not body or len(body) > self._MAX_WEBHOOK_BODY_BYTES:
+            logger.warning("[TelegramGateway] Rejected empty or oversized Telegram webhook payload.")
+            return "BAD_REQUEST"
         try:
             update = json.loads(body)
             return self.handle_update(update)
@@ -490,11 +621,14 @@ class JarvisTelegramGateway(TelegramBotAdapter):
             return "ERROR"
 
     def set_webhook(self, webhook_url: str) -> bool:
-        """Register webhook URL ke Telegram API."""
+        """Register webhook URL ke Telegram API (with secret_token when configured)."""
         if not self.bot_token:
             return False
         import urllib.request
-        payload = json.dumps({"url": webhook_url}).encode("utf-8")
+        payload_dict: Dict[str, Any] = {"url": webhook_url}
+        if self.webhook_secret:
+            payload_dict["secret_token"] = self.webhook_secret
+        payload = json.dumps(payload_dict).encode("utf-8")
         try:
             req = urllib.request.Request(
                 f"{self._api_base}/setWebhook",

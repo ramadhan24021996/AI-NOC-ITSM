@@ -2,7 +2,12 @@ package api
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,7 +15,20 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"go_incident_analysis/portal/pkg/otacrypto"
 )
+
+func setupTestOTAKeys(t *testing.T) *ecdsa.PublicKey {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("ecdsa generate failed: %v", err)
+	}
+	privDER, _ := x509.MarshalPKCS8PrivateKey(priv)
+	privPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privDER})
+	t.Setenv("OTA_SIGNING_PRIVATE_KEY", string(privPEM))
+	return &priv.PublicKey
+}
 
 func TestFleetOTAHandlers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -31,10 +49,26 @@ func TestFleetOTAHandlers(t *testing.T) {
 	r.POST("/api/fleet/ota/trigger", h.TriggerOTAUpdate)
 	r.GET("/api/fleet/ota/download", h.DownloadOTABinary)
 
-	t.Run("TriggerOTAUpdate accepts device_name and returns SHA256 payload", func(t *testing.T) {
+	t.Run("TriggerOTAUpdate fails closed when signing key unset", func(t *testing.T) {
+		t.Setenv("OTA_SIGNING_PRIVATE_KEY", "")
+		t.Setenv("OTA_SIGNING_PRIVATE_KEY_FILE", "")
 		body, _ := json.Marshal(map[string]string{"device_name": "PC-POS-01"})
 		req, _ := http.NewRequest("POST", "/api/fleet/ota/trigger", bytes.NewBuffer(body))
 		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("SECURITY REGRESSION: unsigned OTA expected 503 fail-closed, got %d (%s)", w.Code, w.Body.String())
+		}
+	})
+
+	pubKey := setupTestOTAKeys(t)
+
+	t.Run("TriggerOTAUpdate accepts device_name and returns signed SHA256+ECDSA payload", func(t *testing.T) {
+		body, _ := json.Marshal(map[string]string{"device_name": "PC-POS-01"})
+		req, _ := http.NewRequest("POST", "/api/fleet/ota/trigger", bytes.NewBuffer(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-Proto", "https")
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
@@ -50,8 +84,14 @@ func TestFleetOTAHandlers(t *testing.T) {
 		if resp["status"] != "success" {
 			t.Errorf("expected status 'success', got %v", resp["status"])
 		}
-		if resp["sha256"] == nil || resp["sha256"] == "" {
-			t.Errorf("expected non-empty sha256 hash in response")
+		shaHex, _ := resp["sha256"].(string)
+		sigB64, _ := resp["signature"].(string)
+		ver, _ := resp["version"].(string)
+		if shaHex == "" || sigB64 == "" {
+			t.Fatalf("expected non-empty sha256 and ECDSA signature in response")
+		}
+		if err := otacrypto.VerifySignature(pubKey, shaHex, ver, sigB64); err != nil {
+			t.Fatalf("ECDSA signature returned by TriggerOTAUpdate failed verification: %v", err)
 		}
 	})
 

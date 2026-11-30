@@ -214,8 +214,13 @@ async def run_freshness_daemon(interval_hours: int = 6):
 
 
 async def main():
+    try:
+        from shared.nats_helper import connect_nats_with_retry, mask_nats_url
+    except ImportError:
+        from SERVER.python_ai_core.shared.nats_helper import connect_nats_with_retry, mask_nats_url
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-    logger.info("[KNOWLEDGE_WORKER] Starting daemon, connecting to NATS at %s", NATS_URL)
+    logger.info("[KNOWLEDGE_WORKER] Starting daemon, connecting to NATS at %s", mask_nats_url(NATS_URL))
 
     # Ensure knowledge_provenance.vector_id supports TEXT UUIDs matching knowledge_vectors.incident_id
     try:
@@ -229,7 +234,11 @@ async def main():
     except Exception as schema_err:
         logger.debug("[KNOWLEDGE_WORKER] Schema check note: %s", schema_err)
 
-    nc = await nats.connect(NATS_URL, max_reconnect_attempts=20, reconnect_time_wait=3)
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="KNOWLEDGE_WORKER",
+    )
     js = nc.jetstream()
 
     # Subscribe to learning queue

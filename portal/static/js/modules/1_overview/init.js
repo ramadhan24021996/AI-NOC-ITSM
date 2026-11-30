@@ -85,16 +85,19 @@ async function loadUserProfile() {
     const resp = await DataService.fetch('/api/auth/verify');
     if (resp && resp.valid) {
       const user = resp.user_id || 'superadmin';
-      const role = resp.role || 'superadmin';
+      const role = resp.role || 'viewer';
+      const displayName = (resp.display_name || '').trim();
+      const avatarVal = (resp.avatar || '').trim();
+      const shownName = displayName || (user.charAt(0).toUpperCase() + user.slice(1));
 
       const userTxt = document.getElementById('username-txt');
-      if (userTxt) userTxt.textContent = user.charAt(0).toUpperCase() + user.slice(1);
+      if (userTxt) userTxt.textContent = shownName;
 
       const roleTxt = document.getElementById('role-txt');
       if (roleTxt) roleTxt.textContent = role.toUpperCase();
 
       const avatarChar = document.getElementById('avatar-char');
-      if (avatarChar) avatarChar.textContent = user.charAt(0).toUpperCase();
+      if (avatarChar) avatarChar.textContent = avatarVal || shownName.charAt(0).toUpperCase();
 
       window.currentUserRole = role;
       window.currentUserId = user;

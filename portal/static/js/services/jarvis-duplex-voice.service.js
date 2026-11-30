@@ -20,6 +20,11 @@ class JarvisDuplexVoiceEngine {
         this.isRecording = false;
         this.isPlaying = false;
         this.avatarState = 'IDLE';
+        this._playbackEpoch = 0;
+        this._minGenerationId = 0;
+        this._lastGenerationId = 0;
+        this._noiseFloor = 0.015;
+        this._lastBargeInMs = 0;
 
         // Callbacks
         this.onAvatarStateChange = options.onAvatarStateChange || (() => {});
@@ -31,8 +36,14 @@ class JarvisDuplexVoiceEngine {
         try {
             const AudioContext = window.AudioContext || window.webkitAudioContext;
             this.audioCtx = new AudioContext({ sampleRate: 16000 });
+            this.outputAnalyser = this.audioCtx.createAnalyser();
+            this.outputAnalyser.fftSize = 256;
+            this.outputAnalyser.smoothingTimeConstant = 0.72;
+            this.outputAnalyser.connect(this.audioCtx.destination);
+            this._outputFreqData = new Uint8Array(this.outputAnalyser.frequencyBinCount);
+            this._lipSyncRaf = null;
             this._bargeInFrames = 0;
-            console.debug('[JARVIS-DUPLEX] AudioContext initialized (16kHz)');
+            console.debug('[JARVIS-DUPLEX] AudioContext + AnalyserNode initialized (16kHz)');
             return true;
         } catch (err) {
             console.error('[JARVIS-DUPLEX] AudioContext init failed:', err);
@@ -60,6 +71,9 @@ class JarvisDuplexVoiceEngine {
         this.socket = wsToken ? new WebSocket(this.wsUrl, ['bearer', wsToken]) : new WebSocket(this.wsUrl);
 
         this.socket.onopen = () => {
+            this._minGenerationId = 0;
+            this._lastGenerationId = 0;
+            this._bargeInFrames = 0;
             console.debug('[JARVIS-DUPLEX] ⚡ Full-Duplex Voice WebSocket Connected');
             this.updateState('LISTENING');
         };
@@ -85,6 +99,19 @@ class JarvisDuplexVoiceEngine {
     }
 
     handleServerEvent(data) {
+        if (typeof data.generation_id === 'number') {
+            if (data.event === 'barge_in_ack') {
+                this._minGenerationId = Math.max(this._minGenerationId, data.generation_id);
+                this.stopLocalPlayback();
+                this.updateState('LISTENING');
+                return;
+            }
+            if (data.generation_id < this._minGenerationId) {
+                return; // Drop stale frames from cancelled generation
+            }
+            this._lastGenerationId = Math.max(this._lastGenerationId, data.generation_id);
+        }
+
         if (data.avatar_state) {
             this.updateState(data.avatar_state);
         }
@@ -112,6 +139,10 @@ class JarvisDuplexVoiceEngine {
     }
 
     triggerBargeIn() {
+        const now = Date.now();
+        if (now - (this._lastBargeInMs || 0) < 400) return;
+        this._lastBargeInMs = now;
+        this._minGenerationId = Math.max(this._minGenerationId, (this._lastGenerationId || 0) + 1);
         console.debug('[JARVIS-DUPLEX] ⚡ BARGE-IN TRIGGERED BY USER SPEECH! Stopping playback...');
         this.stopLocalPlayback();
         if (this.socket && this.socket.readyState === WebSocket.OPEN) {
@@ -123,17 +154,19 @@ class JarvisDuplexVoiceEngine {
     _processAudioSamples(inputData) {
         if (!this.isRecording || !inputData || inputData.length === 0) return;
 
-        // Barge-in check: require sustained speech (>= 4 consecutive frames above RMS threshold)
-        // to prevent single-spike false barge-in in noisy NOC environments [WS-J2]
-        if (this.isPlaying) {
-            let sum = 0;
-            for (let i = 0; i < inputData.length; i++) {
-                sum += inputData[i] * inputData[i];
-            }
-            const rms = Math.sqrt(sum / inputData.length);
-            if (rms > 0.06) {
+        let sum = 0;
+        for (let i = 0; i < inputData.length; i++) {
+            sum += inputData[i] * inputData[i];
+        }
+        const rms = Math.sqrt(sum / inputData.length);
+
+        // Adaptive noise-floor tracking while not speaking; sustained speech (>= 3 frames
+        // above dynamic threshold) triggers true barge-in without echo false positives.
+        if (this.isPlaying || this.avatarState === 'SPEAKING') {
+            const bargeThreshold = Math.max(0.055, Math.min(0.18, (this._noiseFloor || 0.015) * 2.8));
+            if (rms > bargeThreshold) {
                 this._bargeInFrames = (this._bargeInFrames || 0) + 1;
-                if (this._bargeInFrames >= 4) {
+                if (this._bargeInFrames >= 3) {
                     this._bargeInFrames = 0;
                     this.triggerBargeIn();
                 }
@@ -142,6 +175,9 @@ class JarvisDuplexVoiceEngine {
             }
         } else {
             this._bargeInFrames = 0;
+            if (rms < 0.08) {
+                this._noiseFloor = (this._noiseFloor || 0.015) * 0.92 + rms * 0.08;
+            }
         }
 
         // Send PCM 16-bit binary chunk over WebSocket
@@ -276,29 +312,74 @@ class JarvisDuplexVoiceEngine {
             bytes[i] = binaryStr.charCodeAt(i);
         }
 
+        const epoch = this._playbackEpoch;
         this.audioCtx.decodeAudioData(bytes.buffer, (audioBuffer) => {
             // Check if barge-in cleared playback while decoding
-            if (!this._isProcessingQueue && (!this._audioQueue || this._audioQueue.length === 0)) {
+            if (epoch !== this._playbackEpoch || (!this._isProcessingQueue && (!this._audioQueue || this._audioQueue.length === 0))) {
                 return;
             }
             const source = this.audioCtx.createBufferSource();
             source.buffer = audioBuffer;
-            source.connect(this.audioCtx.destination);
+            if (this.outputAnalyser) {
+                source.connect(this.outputAnalyser);
+            } else {
+                source.connect(this.audioCtx.destination);
+            }
             source.onended = () => {
                 const idx = this.activeSourceNodes.indexOf(source);
                 if (idx !== -1) this.activeSourceNodes.splice(idx, 1);
-                this._playNextInQueue();
+                if (this.activeSourceNodes.length === 0 && (!this._audioQueue || this._audioQueue.length === 0)) {
+                    this._stopLipSyncLoop();
+                }
+                if (epoch === this._playbackEpoch) {
+                    this._playNextInQueue();
+                }
             };
             this.activeSourceNodes.push(source);
             this.isPlaying = true;
+            this._startLipSyncLoop();
             source.start(0);
         }, (err) => {
             console.warn('[JARVIS-DUPLEX] Audio decode warning:', err);
-            this._playNextInQueue();
+            if (epoch === this._playbackEpoch) {
+                this._playNextInQueue();
+            }
         });
     }
 
+    _startLipSyncLoop() {
+        if (this._lipSyncRaf || !this.outputAnalyser || !this._outputFreqData) return;
+        const tick = () => {
+            if (!this.isPlaying) {
+                this._stopLipSyncLoop();
+                return;
+            }
+            this.outputAnalyser.getByteFrequencyData(this._outputFreqData);
+            window.jarvisAudioBands = this._outputFreqData;
+            let sum = 0;
+            const startBin = 2;
+            const endBin = Math.min(30, this._outputFreqData.length);
+            for (let i = startBin; i < endBin; i++) {
+                sum += this._outputFreqData[i];
+            }
+            const avg = sum / Math.max(1, endBin - startBin);
+            window.mouthOpening = avg > 3 ? Math.min(18, Math.max(1.2, (avg / 145) * 16)) : 0.35;
+            this._lipSyncRaf = requestAnimationFrame(tick);
+        };
+        this._lipSyncRaf = requestAnimationFrame(tick);
+    }
+
+    _stopLipSyncLoop() {
+        if (this._lipSyncRaf) {
+            cancelAnimationFrame(this._lipSyncRaf);
+            this._lipSyncRaf = null;
+        }
+        window.mouthOpening = 0;
+        window.jarvisAudioBands = null;
+    }
+
     stopLocalPlayback() {
+        this._playbackEpoch = (this._playbackEpoch || 0) + 1;
         this._audioQueue = [];
         this._isProcessingQueue = false;
         this.activeSourceNodes.forEach(node => {
@@ -306,10 +387,14 @@ class JarvisDuplexVoiceEngine {
         });
         this.activeSourceNodes = [];
         this.isPlaying = false;
+        this._stopLipSyncLoop();
     }
 
     updateState(newState) {
         this.avatarState = newState;
+        if (window.JarvisWebGL && typeof window.JarvisWebGL.setState === 'function') {
+            window.JarvisWebGL.setState(newState);
+        }
         this.onAvatarStateChange(newState);
     }
 

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestNormalizeRecoveryMode(t *testing.T) {
@@ -90,6 +92,9 @@ func TestGovernanceIncidentHandlers_NilDBAndValidation(t *testing.T) {
 		{http.MethodPost, "/api/governance/chaos/stop", `{}`},
 		{http.MethodPost, "/api/hitl/replay/1", `{}`},
 		{http.MethodDelete, "/api/hitl/purge/1", `{}`},
+		{http.MethodPost, "/api/security/policies/save", `{"rule_name":"LOW_SEVERITY","min_confidence":0.4,"action_allowed":"AUTO_EXECUTE"}`},
+		{http.MethodDelete, "/api/security/policies/1", ``},
+		{http.MethodPost, "/api/security/ai_constraints", `{"min_confidence":"85"}`},
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
@@ -97,6 +102,109 @@ func TestGovernanceIncidentHandlers_NilDBAndValidation(t *testing.T) {
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s %s expected 503 on nil DB, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// Verify GET /api/security/policies returns honest empty [] instead of fake seeded rows on nil DB
+	wSec := httptest.NewRecorder()
+	r.ServeHTTP(wSec, httptest.NewRequest(http.MethodGet, "/api/security/policies", nil))
+	if wSec.Code != http.StatusOK || strings.TrimSpace(wSec.Body.String()) != "[]" {
+		t.Errorf("GET /api/security/policies on nil DB expected [], got %d %s", wSec.Code, wSec.Body.String())
+	}
+
+	// Verify GET /api/security/ai_constraints returns empty {} on nil DB
+	wCon := httptest.NewRecorder()
+	r.ServeHTTP(wCon, httptest.NewRequest(http.MethodGet, "/api/security/ai_constraints", nil))
+	if wCon.Code != http.StatusOK || strings.TrimSpace(wCon.Body.String()) != "{}" {
+		t.Errorf("GET /api/security/ai_constraints on nil DB expected {}, got %d %s", wCon.Code, wCon.Body.String())
+	}
+}
+
+func TestSecurityPolicies_ValidationAndFailClosedActor(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	// Rule name helper checks
+	if !isValidSecurityRuleName("LOW_SEVERITY") || !isValidSecurityRuleName("CUSTOM-POLICY.V2") {
+		t.Errorf("expected valid rule names to pass isValidSecurityRuleName")
+	}
+	for _, bad := range []string{"", "A", "BAD RULE", "<SCRIPT>ALERT(1)</SCRIPT>", "RULE;DROP", strings.Repeat("A", 65)} {
+		if isValidSecurityRuleName(bad) {
+			t.Errorf("expected %q to fail isValidSecurityRuleName", bad)
+		}
+	}
+
+	// Fail-closed actor check when DB pointer is non-nil (superadmin role bypasses CheckPermission DB query, then hits missing user guard)
+	dummyDB := &gorm.DB{}
+	h := NewHandler(dummyDB, nil, nil, ".")
+
+	rNoUser := gin.New()
+	rNoUser.Use(func(c *gin.Context) {
+		c.Set("role", "superadmin")
+		c.Next()
+	})
+	h.RegisterRoutes(rNoUser)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/api/security/policies/save", `{"rule_name":"LOW_SEVERITY","min_confidence":0.5,"action_allowed":"AUTO_EXECUTE"}`},
+		{http.MethodDelete, "/api/security/policies/1", ``},
+		{http.MethodPost, "/api/security/ai_constraints", `{"min_confidence":"85"}`},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rNoUser.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s without user expected 401 fail-closed, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// Validation checks with authenticated superadmin actor
+	rAuth := gin.New()
+	rAuth.Use(func(c *gin.Context) {
+		c.Set("role", "superadmin")
+		c.Set("user", "superadmin")
+		c.Next()
+	})
+	h.RegisterRoutes(rAuth)
+
+	badPolicyPayloads := []string{
+		`{"rule_name":"<script>xss</script>","min_confidence":0.5,"action_allowed":"BLOCK"}`,
+		`{"rule_name":"LOW SEVERITY","min_confidence":0.5,"action_allowed":"BLOCK"}`,
+		`{"rule_name":"LOW_SEVERITY","min_confidence":150,"action_allowed":"BLOCK"}`,
+		`{"rule_name":"LOW_SEVERITY","min_confidence":-0.1,"action_allowed":"BLOCK"}`,
+		`{"rule_name":"LOW_SEVERITY","min_confidence":0.5,"action_allowed":"DROP_TABLE"}`,
+	}
+	for _, p := range badPolicyPayloads {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/security/policies/save", bytes.NewBufferString(p))
+		req.Header.Set("Content-Type", "application/json")
+		rAuth.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("SaveSecurityPolicy invalid payload %s expected 400, got %d: %s", p, w.Code, w.Body.String())
+		}
+	}
+
+	badConstraintPayloads := []string{
+		`{}`,
+		`{"unknown_key":"123"}`,
+		`{"min_confidence":"101"}`,
+		`{"max_retry":"0"}`,
+		`{"max_auto_severity":"SUPER"}`,
+		`{"required_freshness_sec":"0"}`,
+		`{"verification_timeout_sec":"2"}`,
+		`{"min_evidence_count":"999"}`,
+	}
+	for _, p := range badConstraintPayloads {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/security/ai_constraints", bytes.NewBufferString(p))
+		req.Header.Set("Content-Type", "application/json")
+		rAuth.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("SaveAiConstraints invalid payload %s expected 400, got %d: %s", p, w.Code, w.Body.String())
 		}
 	}
 }

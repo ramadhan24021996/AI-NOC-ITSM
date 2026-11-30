@@ -1,17 +1,40 @@
 /**
- * Atomic Design — Organism Layer: 3D Holographic Head Face WebGL Engine
+ * Atomic Design — Organism Layer: 3D Holographic Head Face WebGL Engine (Perfected v5.0)
  * Path: /static/js/components/organisms/o-jarvis-hologram-3d.js
  * Provides: window.JarvisWebGL & window.UI.Organisms.JarvisHologram3D
+ *
+ * v5.0 Refinements:
+ *  - Bounding-box calibrated 3D front-only jaw & lip-sync hinge (lower jaw + lip move downward & slightly back in Z, never distorting the back of the head/neck)
+ *  - Smooth spring-damped mouth envelope (zero jitter, organic syllabic cadence)
+ *  - Real-time Web Audio FFT spectrum bar (reads window.jarvisAudioBands with smooth decay)
+ *  - Subtle holographic vertical scan-beam & lower volumetric projector cone
+ *  - Crisp non-obstructing rear HUD halo rings + state-reactive palette (LISTENING / THINKING / SPEAKING / ALERT)
  */
 window.mouthOpening = window.mouthOpening || 0;
 window.isListening = window.isListening || false;
 
 (function (global) {
-  let scene, camera, renderer, faceGeometry, faceMesh, faceParticles, orbitRing1, orbitRing2, audioLines;
-  let dataDust, neuralCore, brainParticles, mouseX = 0, mouseY = 0, targetX = 0, targetY = 0;
-  const originalPositions = [];
-  const windowHalfX = window.innerWidth / 2;
-  const windowHalfY = window.innerHeight / 2;
+  let scene, camera, renderer, faceGeometry, faceMesh, faceParticles;
+  let orbitRing1, orbitRing2, orbitRing3, scanRing, projectorCone, audioLines;
+  let dataDust, neuralCore, brainParticles;
+  let mouseX = 0, mouseY = 0, targetX = 0, targetY = 0;
+  let currentVisualState = 'LISTENING';
+  let smoothedMouth = 0;
+  let faceBounds = null;
+
+  // Store original X, Y, Z & precomputed lip-sync weights per vertex for silky 60 FPS jaw articulation
+  let origX, origY, origZ, lowerJawWeight, upperLipWeight;
+  const smoothBands = new Float32Array(64);
+
+  const STATE_PALETTES = {
+    IDLE:      { face: 0x00e5ff, core: 0x38bdf8, ring1: 0x00f0ff, ring2: 0x0ea5e9, wave: 0x38bdf8, speed: 0.7 },
+    LISTENING: { face: 0x00f5ff, core: 0x38bdf8, ring1: 0x00f0ff, ring2: 0x34d399, wave: 0x00f0ff, speed: 1.0 },
+    THINKING:  { face: 0x818cf8, core: 0xc084fc, ring1: 0xa78bfa, ring2: 0x38bdf8, wave: 0xa78bfa, speed: 2.2 },
+    SPEAKING:  { face: 0x22f3ee, core: 0x34d399, ring1: 0x00f0ff, ring2: 0x34d399, wave: 0x34d399, speed: 1.45 },
+    ALERT:     { face: 0xf59e0b, core: 0xef4444, ring1: 0xef4444, ring2: 0xf59e0b, wave: 0xef4444, speed: 2.5 },
+  };
+
+  let targetFaceColor, targetCoreColor, targetRing1Color, targetRing2Color, targetWaveColor;
 
   const JarvisHologram3D = {
     setMouthOpening(val) {
@@ -22,15 +45,101 @@ window.isListening = window.isListening || false;
       return Number(global.mouthOpening) || 0;
     },
 
+    setState(state) {
+      const s = String(state || 'LISTENING').toUpperCase();
+      if (STATE_PALETTES[s]) {
+        currentVisualState = s;
+      } else if (s === 'INTERRUPTED') {
+        currentVisualState = 'LISTENING';
+      } else if (s === 'ERROR' || s === 'CRITICAL') {
+        currentVisualState = 'ALERT';
+      }
+      this._applyTargetColors();
+    },
+
+    _applyTargetColors() {
+      if (typeof THREE === 'undefined') return;
+      const p = STATE_PALETTES[currentVisualState] || STATE_PALETTES.LISTENING;
+      if (targetFaceColor) targetFaceColor.setHex(p.face);
+      if (targetCoreColor) targetCoreColor.setHex(p.core);
+      if (targetRing1Color) targetRing1Color.setHex(p.ring1);
+      if (targetRing2Color) targetRing2Color.setHex(p.ring2);
+      if (targetWaveColor) targetWaveColor.setHex(p.wave);
+    },
+
     init() {
       if (this._initialized) return;
       this._initialized = true;
       this.initThreeJS();
 
       document.addEventListener('mousemove', (event) => {
-        mouseX = (event.clientX - windowHalfX) * 0.4;
-        mouseY = (event.clientY - windowHalfY) * 0.4;
+        const halfX = (window.innerWidth || 1280) / 2;
+        const halfY = (window.innerHeight || 720) / 2;
+        mouseX = Math.max(-110, Math.min(110, (event.clientX - halfX) * 0.14));
+        mouseY = Math.max(-60, Math.min(60, (event.clientY - halfY) * 0.10));
       });
+
+      const bus = (global.Services && global.Services.EventBus) || global.Bus;
+      if (bus && typeof bus.on === 'function') {
+        bus.on('jarvis:state', (st) => this.setState(st));
+        bus.on('jarvis:alert', () => {
+          this.setState('ALERT');
+          setTimeout(() => this.setState('LISTENING'), 8000);
+        });
+      }
+    },
+
+    _precomputeLipSyncWeights(geom) {
+      geom.computeBoundingBox();
+      faceBounds = geom.boundingBox.clone();
+      const minY = faceBounds.min.y;
+      const maxY = faceBounds.max.y;
+      const h = Math.max(1, maxY - minY);
+      const maxX = Math.max(Math.abs(faceBounds.min.x), Math.abs(faceBounds.max.x), 1);
+      const maxZ = Math.max(faceBounds.max.z, 1);
+
+      // Calibrated facial landmarks on WaltHead.obj (front face is +Z)
+      const mouthCenterY = minY + h * 0.255;
+      const upperLipY = minY + h * 0.295;
+      const jawBottomY = minY + h * 0.11;
+
+      const posAttr = geom.attributes.position;
+      const n = posAttr.count;
+      origX = new Float32Array(n);
+      origY = new Float32Array(n);
+      origZ = new Float32Array(n);
+      lowerJawWeight = new Float32Array(n);
+      upperLipWeight = new Float32Array(n);
+
+      for (let i = 0; i < n; i++) {
+        const x = posAttr.getX(i);
+        const y = posAttr.getY(i);
+        const z = posAttr.getZ(i);
+        origX[i] = x;
+        origY[i] = y;
+        origZ[i] = z;
+
+        // Only articulate FRONT face vertices (z > 22% of maxZ) so back of head/neck never moves
+        const frontMask = z > maxZ * 0.18 ? Math.min(1, (z - maxZ * 0.18) / (maxZ * 0.45)) : 0;
+        if (frontMask <= 0) continue;
+
+        const normX = x / (maxX * 0.44);
+        const xFalloff = Math.exp(-(normX * normX) * 1.65);
+
+        // Lower lip + chin hinge zone (below mouthCenterY down to jawBottomY)
+        if (y <= mouthCenterY + h * 0.03 && y >= jawBottomY - h * 0.06) {
+          const dy = (y - (mouthCenterY - h * 0.035)) / (h * 0.11);
+          const yFalloff = Math.exp(-(dy * dy) * 1.15);
+          lowerJawWeight[i] = frontMask * xFalloff * yFalloff;
+        }
+
+        // Subtle upper lip lift on loud vowels
+        if (y > mouthCenterY && y <= upperLipY + h * 0.06) {
+          const dyU = (y - upperLipY) / (h * 0.045);
+          const yFalloffU = Math.exp(-(dyU * dyU) * 1.8);
+          upperLipWeight[i] = frontMask * xFalloff * yFalloffU * 0.32;
+        }
+      }
     },
 
     initThreeJS() {
@@ -40,34 +149,87 @@ window.isListening = window.isListening || false;
         return;
       }
 
+      targetFaceColor = new THREE.Color(STATE_PALETTES.LISTENING.face);
+      targetCoreColor = new THREE.Color(STATE_PALETTES.LISTENING.core);
+      targetRing1Color = new THREE.Color(STATE_PALETTES.LISTENING.ring1);
+      targetRing2Color = new THREE.Color(STATE_PALETTES.LISTENING.ring2);
+      targetWaveColor = new THREE.Color(STATE_PALETTES.LISTENING.wave);
+
       const width = container.clientWidth || 800;
       const height = container.clientHeight || 500;
 
       scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(0x020611, 0.0006);
+      scene.fog = new THREE.FogExp2(0x020611, 0.0005);
 
-      camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 2000);
-      camera.position.z = 700;
+      camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 2200);
+      camera.position.set(0, 0, 760);
 
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
       renderer.setSize(width, height);
-      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       container.innerHTML = '';
       container.appendChild(renderer.domElement);
 
+      // Crisp 64x64 luminous holographic particle sprite
       const pCanvas = document.createElement('canvas');
-      pCanvas.width = 32;
-      pCanvas.height = 32;
+      pCanvas.width = 64;
+      pCanvas.height = 64;
       const pCtx = pCanvas.getContext('2d');
-      const grad = pCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
-      grad.addColorStop(0, 'rgba(255,255,255,1)');
-      grad.addColorStop(0.2, 'rgba(255,255,255,1)');
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      const grad = pCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.24, 'rgba(215,252,255,0.96)');
+      grad.addColorStop(0.58, 'rgba(0,240,255,0.34)');
+      grad.addColorStop(1.0, 'rgba(0,0,0,0)');
       pCtx.fillStyle = grad;
-      pCtx.fillRect(0, 0, 32, 32);
+      pCtx.fillRect(0, 0, 64, 64);
       const texture = new THREE.CanvasTexture(pCanvas);
 
-      // EFFECT 1: Realistic 3D Face Wireframe (OBJLoader)
+      // EFFECT 1: Pulsing Neural Core (Inside Cranium)
+      neuralCore = new THREE.Group();
+      neuralCore.position.set(0, 88, -36);
+
+      const brainGeo = new THREE.BufferGeometry();
+      const brainCount = 1600;
+      const brainPos = new Float32Array(brainCount * 3);
+      const brainOrigPos = new Float32Array(brainCount * 3);
+      const brainPhases = new Float32Array(brainCount);
+
+      for (let i = 0; i < brainCount; i++) {
+        const r = Math.pow(Math.random(), 0.55) * 64;
+        const theta = Math.random() * 2 * Math.PI;
+        const phi = Math.acos(2 * Math.random() - 1);
+
+        let x = r * Math.sin(phi) * Math.cos(theta) * 0.85;
+        const y = r * Math.sin(phi) * Math.sin(theta) * 0.72;
+        const z = r * Math.cos(phi) * 1.08;
+        if (x > 0) x += 2; else x -= 2;
+
+        brainPos[i * 3] = x;
+        brainPos[i * 3 + 1] = y;
+        brainPos[i * 3 + 2] = z;
+
+        brainOrigPos[i * 3] = x;
+        brainOrigPos[i * 3 + 1] = y;
+        brainOrigPos[i * 3 + 2] = z;
+        brainPhases[i] = Math.random() * Math.PI * 2;
+      }
+      brainGeo.setAttribute('position', new THREE.BufferAttribute(brainPos, 3));
+      brainGeo.setAttribute('originalPosition', new THREE.BufferAttribute(brainOrigPos, 3));
+      brainGeo.setAttribute('phase', new THREE.BufferAttribute(brainPhases, 1));
+
+      const bDustMat = new THREE.PointsMaterial({
+        color: STATE_PALETTES.LISTENING.core,
+        size: 3.3,
+        map: texture,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        opacity: 0.72
+      });
+      brainParticles = new THREE.Points(brainGeo, bDustMat);
+      neuralCore.add(brainParticles);
+
+      // EFFECT 2: High-Definition 3D Holographic Face Mesh + Particles (OBJLoader)
       if (typeof THREE.OBJLoader === 'function') {
         const objLoader = new THREE.OBJLoader();
         objLoader.load('/static/models/WaltHead.obj', (object) => {
@@ -79,134 +241,151 @@ window.isListening = window.isListening || false;
           if (loadedMesh) {
             faceGeometry = loadedMesh.geometry;
             faceGeometry.center();
-            faceGeometry.scale(6.0, 6.0, 6.0);
-
-            originalPositions.length = 0;
-            const posAttr = faceGeometry.attributes.position;
-            for (let i = 0; i < posAttr.count; i++) {
-              originalPositions.push({ y: posAttr.getY(i) });
-            }
+            faceGeometry.scale(5.2, 5.2, 5.2);
+            this._precomputeLipSyncWeights(faceGeometry);
 
             const material = new THREE.PointsMaterial({
-              size: 2.0,
-              color: 0x00FFFF,
+              size: 2.7,
+              color: STATE_PALETTES.LISTENING.face,
               map: texture,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
               transparent: true,
-              opacity: 0.8
+              opacity: 0.94
             });
             faceParticles = new THREE.Points(faceGeometry, material);
+            faceParticles.position.set(0, -14, 0);
             scene.add(faceParticles);
 
             const wireMat = new THREE.MeshBasicMaterial({
-              color: 0x00FFFF,
+              color: STATE_PALETTES.LISTENING.face,
               wireframe: true,
               transparent: true,
-              opacity: 0.01,
+              opacity: 0.036,
               blending: THREE.AdditiveBlending,
               depthWrite: false
             });
             faceMesh = new THREE.Mesh(faceGeometry, wireMat);
+            faceMesh.position.set(0, -14, 0);
             scene.add(faceMesh);
             faceMesh.add(neuralCore);
           }
         });
       }
 
-      // EFFECT 2: Pulsing Neural Core (Inside Head)
-      neuralCore = new THREE.Group();
-      neuralCore.position.set(0, 135, -45);
-
-      const brainGeo = new THREE.BufferGeometry();
-      const brainCount = 3000;
-      const brainPos = new Float32Array(brainCount * 3);
-      const brainOrigPos = new Float32Array(brainCount * 3);
-      const brainPhases = new Float32Array(brainCount);
-
-      for (let i = 0; i < brainCount; i++) {
-        let r = Math.pow(Math.random(), 0.5) * 85;
-        let theta = Math.random() * 2 * Math.PI;
-        let phi = Math.acos(2 * Math.random() - 1);
-
-        let x = r * Math.sin(phi) * Math.cos(theta) * 0.85;
-        let y = r * Math.sin(phi) * Math.sin(theta) * 0.75;
-        let z = r * Math.cos(phi) * 1.15;
-
-        if (x > 0) x += 2; else x -= 2;
-
-        brainPos[i * 3] = x;
-        brainPos[i * 3 + 1] = y;
-        brainPos[i * 3 + 2] = z;
-
-        brainOrigPos[i * 3] = x;
-        brainOrigPos[i * 3 + 1] = y;
-        brainOrigPos[i * 3 + 2] = z;
-
-        brainPhases[i] = Math.random() * Math.PI * 2;
-      }
-      brainGeo.setAttribute('position', new THREE.BufferAttribute(brainPos, 3));
-      brainGeo.setAttribute('originalPosition', new THREE.BufferAttribute(brainOrigPos, 3));
-      brainGeo.setAttribute('phase', new THREE.BufferAttribute(brainPhases, 1));
-
-      const bDustMat = new THREE.PointsMaterial({
-        color: 0xff2244,
-        size: 4.0,
-        map: texture,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        opacity: 1.0
-      });
-      brainParticles = new THREE.Points(brainGeo, bDustMat);
-      neuralCore.add(brainParticles);
-
-      // EFFECT 3: Volumetric Data Dust
+      // EFFECT 3: Ambient Volumetric Data Dust
       const dustGeo = new THREE.BufferGeometry();
-      const dustPointsCount = 5000;
+      const dustPointsCount = 2200;
       const dustPos = new Float32Array(dustPointsCount * 3);
       for (let i = 0; i < dustPointsCount; i++) {
-        dustPos[i * 3] = (Math.random() - 0.5) * 2000;
-        dustPos[i * 3 + 1] = (Math.random() - 0.5) * 2000;
-        dustPos[i * 3 + 2] = (Math.random() - 0.5) * 2000;
+        dustPos[i * 3] = (Math.random() - 0.5) * 1900;
+        dustPos[i * 3 + 1] = (Math.random() - 0.5) * 1400;
+        dustPos[i * 3 + 2] = (Math.random() - 0.5) * 1400 - 220;
       }
       dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
       const dustMat = new THREE.PointsMaterial({
-        color: 0x38bdf8, size: 2.5, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending
+        color: 0x38bdf8,
+        size: 2.1,
+        map: texture,
+        transparent: true,
+        opacity: 0.38,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
       });
       dataDust = new THREE.Points(dustGeo, dustMat);
       scene.add(dataDust);
 
-      // EFFECT 4: Cyberpunk Grid Floor
-      const gridHelper = new THREE.GridHelper(2400, 60, 0x00FFFF, 0x003366);
-      gridHelper.position.y = -350;
+      // EFFECT 4: Subtle Perspective Grid Floor
+      const gridHelper = new THREE.GridHelper(2200, 52, 0x00e5ff, 0x002b55);
+      gridHelper.position.y = -320;
       gridHelper.material.transparent = true;
-      gridHelper.material.opacity = 0.25;
+      gridHelper.material.opacity = 0.18;
       scene.add(gridHelper);
 
-      // EFFECT 5: Holographic Orbital Rings
-      const ringMat1 = new THREE.MeshBasicMaterial({ color: 0x00FFFF, wireframe: true, transparent: true, opacity: 0.25 });
-      const ringMat2 = new THREE.MeshBasicMaterial({ color: 0x34d399, wireframe: true, transparent: true, opacity: 0.15 });
-
-      orbitRing1 = new THREE.Mesh(new THREE.TorusGeometry(380, 1.5, 8, 120), ringMat1);
-      orbitRing2 = new THREE.Mesh(new THREE.TorusGeometry(340, 1, 4, 120), ringMat2);
-
-      orbitRing1.rotation.x = Math.PI / 3;
-      orbitRing2.rotation.y = Math.PI / 4;
-
+      // EFFECT 5: Clean Non-Obstructing Holographic HUD Rings
+      // 5a. Outer Halo Ring (behind head, z = -115)
+      const ringMat1 = new THREE.MeshBasicMaterial({
+        color: STATE_PALETTES.LISTENING.ring1,
+        transparent: true,
+        opacity: 0.38,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      orbitRing1 = new THREE.Mesh(new THREE.TorusGeometry(246, 1.4, 8, 128), ringMat1);
+      orbitRing1.position.set(0, -10, -115);
       scene.add(orbitRing1);
+
+      // 5b. Counter-rotating Segmented Inner Reticle Halo (behind head, z = -125)
+      const reticleGeo = new THREE.RingGeometry(218, 223, 64, 1, 0, Math.PI * 1.55);
+      const ringMat3 = new THREE.MeshBasicMaterial({
+        color: STATE_PALETTES.LISTENING.ring2,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.3,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      orbitRing3 = new THREE.Mesh(reticleGeo, ringMat3);
+      orbitRing3.position.set(0, -10, -125);
+      scene.add(orbitRing3);
+
+      // 5c. Lower Holographic Emitter Collar Ring (below chin/neck)
+      const ringMat2 = new THREE.MeshBasicMaterial({
+        color: STATE_PALETTES.LISTENING.ring2,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      orbitRing2 = new THREE.Mesh(new THREE.TorusGeometry(188, 1.1, 6, 96), ringMat2);
+      orbitRing2.position.set(0, -182, -12);
+      orbitRing2.rotation.x = Math.PI / 2.25;
       scene.add(orbitRing2);
 
-      // 3D Audio Spectrum Waveform Line
+      // 5d. Subtle Volumetric Hologram Projector Cone rising from emitter collar
+      const coneGeo = new THREE.CylinderGeometry(148, 188, 165, 48, 1, true);
+      const coneMat = new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.035,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      projectorCone = new THREE.Mesh(coneGeo, coneMat);
+      projectorCone.position.set(0, -105, -20);
+      scene.add(projectorCone);
+
+      // 5e. Subtle Vertical Holographic Scan-Ring sweeping across silhouette
+      const scanGeo = new THREE.RingGeometry(156, 159, 64);
+      const scanMat = new THREE.MeshBasicMaterial({
+        color: 0x00f0ff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      scanRing = new THREE.Mesh(scanGeo, scanMat);
+      scanRing.rotation.x = Math.PI / 2;
+      scanRing.position.set(0, -14, -15);
+      scene.add(scanRing);
+
+      // EFFECT 6: Real-Time 3D FFT Audio Spectrum Bar (below jawline)
       const audioGeo = new THREE.BufferGeometry();
-      const numLines = 60;
+      const numLines = 64;
       const linePositions = new Float32Array(numLines * 2 * 3);
       audioGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
 
-      const lineMat = new THREE.LineBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending });
+      const lineMat = new THREE.LineBasicMaterial({
+        color: STATE_PALETTES.LISTENING.wave,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending
+      });
       audioLines = new THREE.LineSegments(audioGeo, lineMat);
-      audioLines.position.y = -100;
-      audioLines.position.z = 200;
+      audioLines.position.set(0, -162, 128);
       scene.add(audioLines);
 
       window.addEventListener('resize', () => {
@@ -231,7 +410,6 @@ window.isListening = window.isListening || false;
     animate() {
       requestAnimationFrame(() => this.animate());
 
-      // Only compute and render WebGL frame when panel is active or JARVIS is speaking
       const panel = document.getElementById('p-jarvis_voice_overview');
       const isActive = panel && panel.classList.contains('active');
       if (document.hidden || (!isActive && !(Number(global.mouthOpening) > 0))) {
@@ -239,100 +417,173 @@ window.isListening = window.isListening || false;
       }
       if (isActive && renderer) {
         const container = document.getElementById('jrv-webgl-container');
-        if (container && container.clientWidth > 0 && Math.abs(renderer.domElement.width / (window.devicePixelRatio || 1) - container.clientWidth) > 8) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (container && container.clientWidth > 0 && Math.abs(renderer.domElement.width / dpr - container.clientWidth) > 8) {
           this.resize();
         }
       }
 
-      const time = Date.now() * 0.0005;
-      const currentMouth = Number(global.mouthOpening) || 0;
+      // Smooth spring-damped mouth envelope (fast attack 0.35, smooth release 0.18)
+      const rawMouth = Math.max(0, Math.min(20, Number(global.mouthOpening) || 0));
+      const lerpAlpha = rawMouth > smoothedMouth ? 0.36 : 0.18;
+      smoothedMouth += (rawMouth - smoothedMouth) * lerpAlpha;
+      if (smoothedMouth < 0.02 && rawMouth === 0) smoothedMouth = 0;
 
+      const isSpeakingNow = smoothedMouth > 0.15;
+      const effectiveState = isSpeakingNow ? 'SPEAKING' : currentVisualState;
+      const pal = STATE_PALETTES[effectiveState] || STATE_PALETTES.LISTENING;
+      const time = Date.now() * 0.0006;
+      const spd = pal.speed;
+
+      // Smooth color transitions
+      if (targetFaceColor) targetFaceColor.setHex(pal.face);
+      if (targetCoreColor) targetCoreColor.setHex(pal.core);
+      if (targetRing1Color) targetRing1Color.setHex(pal.ring1);
+      if (targetRing2Color) targetRing2Color.setHex(pal.ring2);
+      if (targetWaveColor) targetWaveColor.setHex(pal.wave);
+
+      if (faceParticles && faceParticles.material) {
+        faceParticles.material.color.lerp(targetFaceColor, 0.07);
+        faceParticles.material.size = 2.65 + Math.sin(time * 3.5) * 0.14 + Math.min(0.75, smoothedMouth * 0.055);
+      }
+      if (faceMesh && faceMesh.material) {
+        faceMesh.material.color.lerp(targetFaceColor, 0.07);
+        faceMesh.material.opacity = 0.032 + Math.min(0.03, smoothedMouth * 0.0022);
+      }
+      if (brainParticles && brainParticles.material) {
+        brainParticles.material.color.lerp(targetCoreColor, 0.07);
+      }
+      if (orbitRing1 && orbitRing1.material) {
+        orbitRing1.material.color.lerp(targetRing1Color, 0.07);
+        orbitRing1.material.opacity = 0.32 + Math.sin(time * 2.5 * spd) * 0.08 + Math.min(0.32, smoothedMouth * 0.022);
+      }
+      if (orbitRing2 && orbitRing2.material) {
+        orbitRing2.material.color.lerp(targetRing2Color, 0.07);
+      }
+      if (orbitRing3 && orbitRing3.material) {
+        orbitRing3.material.color.lerp(targetRing2Color, 0.07);
+      }
+      if (projectorCone && projectorCone.material) {
+        projectorCone.material.color.lerp(targetRing1Color, 0.06);
+        projectorCone.material.opacity = 0.028 + Math.min(0.035, smoothedMouth * 0.0025);
+      }
+      if (scanRing && scanRing.material) {
+        scanRing.material.color.lerp(targetRing1Color, 0.06);
+        const sweep = Math.sin(time * 1.45);
+        scanRing.position.y = -14 + sweep * 145;
+        scanRing.material.opacity = (1 - Math.abs(sweep)) * (0.14 + Math.min(0.14, smoothedMouth * 0.01));
+      }
+      if (audioLines && audioLines.material) {
+        audioLines.material.color.lerp(targetWaveColor, 0.09);
+      }
+
+      // Gentle camera parallax
       targetX = mouseX;
       targetY = mouseY;
-      camera.position.x += (targetX - camera.position.x) * 0.02;
-      camera.position.y += (-targetY - camera.position.y) * 0.02;
-      camera.lookAt(scene.position);
+      camera.position.x += (targetX - camera.position.x) * 0.025;
+      camera.position.y += (-targetY - camera.position.y) * 0.025;
+      camera.lookAt(0, -14, 0);
 
+      // Expressive head micro-motion (subtle nod & emphasis while speaking)
       if (faceParticles && faceMesh) {
-        faceParticles.rotation.y = Math.sin(time * 0.5) * 0.25;
-        faceParticles.rotation.x = Math.sin(time * 0.3) * 0.1;
-        faceMesh.rotation.y = faceParticles.rotation.y;
-        faceMesh.rotation.x = faceParticles.rotation.x;
+        const speakNod = isSpeakingNow ? Math.sin(time * 5.2) * Math.min(0.055, smoothedMouth * 0.004) : 0;
+        const rotY = Math.sin(time * 0.52) * (isSpeakingNow ? 0.16 : 0.22);
+        const rotX = Math.sin(time * 0.34) * 0.06 + speakNod;
+        faceParticles.rotation.y = rotY;
+        faceParticles.rotation.x = rotX;
+        faceMesh.rotation.y = rotY;
+        faceMesh.rotation.x = rotX;
       }
 
-      if (dataDust) dataDust.rotation.y = time * 0.1;
+      if (dataDust) dataDust.rotation.y = time * 0.07;
 
-      if (orbitRing1 && orbitRing2) {
-        orbitRing1.rotation.x = time;
-        orbitRing1.rotation.y = time * 0.5;
-        orbitRing2.rotation.x = -time * 0.8;
-        orbitRing2.rotation.y = time * 1.2;
+      // Halo & emitter collar rotations
+      if (orbitRing1) {
+        orbitRing1.rotation.z = time * 0.25 * spd;
+        const ringPulse = 1.0 + Math.sin(time * 2.0 * spd) * 0.015 + Math.min(0.06, smoothedMouth * 0.0045);
+        orbitRing1.scale.set(ringPulse, ringPulse, 1);
+      }
+      if (orbitRing3) {
+        orbitRing3.rotation.z = -time * 0.55 * spd;
+      }
+      if (orbitRing2) {
+        orbitRing2.rotation.z = time * 0.7 * spd;
       }
 
+      // Neural core breathing inside cranium
       if (neuralCore && brainParticles) {
-        const pulse = Math.sin(time * 5) * 0.05 + (currentMouth * 0.08);
+        const pulse = Math.sin(time * 4.5 * spd) * 0.045 + Math.min(0.16, smoothedMouth * 0.014);
         neuralCore.scale.set(1.0 + pulse, 1.0 + pulse, 1.0 + pulse);
-        brainParticles.material.opacity = 0.8 + (currentMouth * 0.2);
-
-        brainParticles.rotation.y = time * 0.2;
-        brainParticles.rotation.z = Math.sin(time * 0.5) * 0.1;
+        brainParticles.material.opacity = 0.62 + Math.min(0.36, smoothedMouth * 0.03);
+        brainParticles.rotation.y = time * 0.3 * spd;
 
         const posAttr = brainParticles.geometry.attributes.position;
         const origAttr = brainParticles.geometry.attributes.originalPosition;
         const phaseAttr = brainParticles.geometry.attributes.phase;
 
         for (let i = 0; i < posAttr.count; i++) {
-          let ox = origAttr.getX(i);
-          let oy = origAttr.getY(i);
-          let oz = origAttr.getZ(i);
-          let phase = phaseAttr.getX(i);
-
-          let flow = Math.sin(time * 4.0 + phase) * Math.cos(time * 2.0 + ox * 0.05);
-          let drift = (time * 15.0 + phase * 10.0) % 20.0;
-          if (drift > 10.0) drift = 20.0 - drift;
-
-          posAttr.setXYZ(
-            i,
-            ox + (ox * flow * 0.03),
-            oy + (oy * flow * 0.03) + (drift * 0.2),
-            oz + (oz * flow * 0.03)
-          );
+          const ox = origAttr.getX(i);
+          const oy = origAttr.getY(i);
+          const oz = origAttr.getZ(i);
+          const phase = phaseAttr.getX(i);
+          const flow = Math.sin(time * 3.5 * spd + phase) * 0.035;
+          posAttr.setXYZ(i, ox + ox * flow, oy + oy * flow, oz + oz * flow);
         }
         posAttr.needsUpdate = true;
       }
 
-      if (currentMouth > 0 || Math.random() < 0.1) {
-        if (audioLines && audioLines.geometry) {
-          const positions = audioLines.geometry.attributes.position.array;
-          const startX = -300;
-          const stepX = 600 / 60;
+      // Real-time 3D Audio Spectrum (driven by live Web Audio FFT window.jarvisAudioBands when available)
+      if (audioLines && audioLines.geometry) {
+        const positions = audioLines.geometry.attributes.position.array;
+        const liveBands = global.jarvisAudioBands;
+        const hasLiveFFT = Boolean(isSpeakingNow && liveBands && liveBands.length >= 16);
+        const numLines = 64;
+        const half = numLines / 2;
+        const span = 440;
+        const startX = -span / 2;
+        const stepX = span / numLines;
 
-          for (let i = 0; i < 60; i++) {
-            const x = startX + (i * stepX);
-            const distFromCenter = Math.abs(x);
-            const intensity = Math.max(0, 1 - (distFromCenter / 300));
-            const h = Math.random() * (currentMouth * 5) * intensity;
+        for (let i = 0; i < numLines; i++) {
+          const x = startX + i * stepX;
+          const distFromCenter = Math.abs(i - half + 0.5) / half; // 0 at center, 1 at edges
+          const env = Math.pow(Math.max(0, 1 - distFromCenter), 0.75);
+          const idleWave = (Math.sin(time * 5.5 + i * 0.32) * 0.5 + 0.5) * 4.0 * env;
 
-            positions[i * 6] = x;     positions[i * 6 + 1] = -h; positions[i * 6 + 2] = 0;
-            positions[i * 6 + 3] = x; positions[i * 6 + 4] = h;  positions[i * 6 + 5] = 0;
+          let targetH = idleWave;
+          if (hasLiveFFT) {
+            const binIdx = Math.min(liveBands.length - 1, Math.floor(distFromCenter * 28) + 2);
+            const energy = (liveBands[binIdx] || 0) / 255.0;
+            targetH = idleWave + energy * 52.0 * env;
+          } else if (isSpeakingNow) {
+            const harmonic = (Math.sin(time * 18 + i * 0.55) * 0.5 + 0.5) * (Math.cos(time * 11 - i * 0.25) * 0.5 + 0.5);
+            targetH = idleWave + harmonic * smoothedMouth * 3.2 * env;
           }
-          audioLines.geometry.attributes.position.needsUpdate = true;
-        }
 
-        if (faceGeometry && faceGeometry.attributes) {
-          const facePos = faceGeometry.attributes.position.array;
-          for (let i = 0; i < originalPositions.length; i++) {
-            const origY = originalPositions[i].y;
-            const px = facePos[i * 3];
-            const mouthY = -130.0;
-            let distY = origY - mouthY;
-            let ySpread = distY > 0 ? 1500.0 : 4000.0;
-            let mouthEffect = Math.exp(-((px * px) / 1000 + (distY * distY) / ySpread));
-            let direction = distY > 0 ? 0.3 : -1.0;
-            facePos[i * 3 + 1] = origY + (currentMouth * mouthEffect * 0.8 * direction);
-          }
-          faceGeometry.attributes.position.needsUpdate = true;
+          smoothBands[i] = smoothBands[i] * 0.68 + targetH * 0.32;
+          const h = smoothBands[i];
+
+          positions[i * 6] = x;     positions[i * 6 + 1] = -h; positions[i * 6 + 2] = 0;
+          positions[i * 6 + 3] = x; positions[i * 6 + 4] = h;  positions[i * 6 + 5] = 0;
         }
+        audioLines.geometry.attributes.position.needsUpdate = true;
+      }
+
+      // Calibrated 3D Front-Only Jaw & Lip-Sync Articulation (smooth, zero neck distortion)
+      if (faceGeometry && faceGeometry.attributes && origY && (smoothedMouth > 0.01 || this._hadMouthOpen)) {
+        this._hadMouthOpen = smoothedMouth > 0.01;
+        const facePos = faceGeometry.attributes.position.array;
+        const openAmt = smoothedMouth * 1.35; // natural downward jaw drop in scene units
+        const n = origY.length;
+        for (let i = 0; i < n; i++) {
+          const wJaw = lowerJawWeight[i];
+          const wUp = upperLipWeight[i];
+          if (wJaw > 0.001 || wUp > 0.001) {
+            // Jaw drops down (-Y) and hinges slightly inward (-Z); upper lip lifts subtly (+Y)
+            facePos[i * 3 + 1] = origY[i] - openAmt * wJaw + openAmt * 0.35 * wUp;
+            facePos[i * 3 + 2] = origZ[i] - openAmt * 0.24 * wJaw;
+          }
+        }
+        faceGeometry.attributes.position.needsUpdate = true;
       }
 
       renderer.render(scene, camera);

@@ -3,29 +3,28 @@ import json
 import logging
 import os
 import sys
-import nats
 
 # Add parent directory to sys.path to allow imports of peer modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from engines.consensus_engine import ConsensusEngine
+from shared.nats_helper import connect_nats_with_retry
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("CONSENSUS_SERVICE")
 
-import re
-
 NATS_URL = os.environ.get("NATS_URL", "nats://nats:4222")
-_SAFE_NATS_URL = re.sub(r"://[^@]+@", "://***@", NATS_URL)
 
 async def main():
-    nc = await nats.connect(NATS_URL)
-    logger.info(f"Connected to NATS at {_SAFE_NATS_URL}.")
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="CONSENSUS_SERVICE",
+    )
 
     engine = ConsensusEngine()
 
     async def request_handler(msg):
-        subject = msg.subject
         reply = msg.reply
         try:
             data = json.loads(msg.data.decode())
@@ -33,16 +32,15 @@ async def main():
             incident_details = data.get("incident_details")
             if not incident_details and data.get("flag"):
                 incident_details = f"ID: {data.get('incident_id')} | Type: {data.get('flag')} | Symptoms: {data.get('evidence', '')}"
-                
+
             historical_context = data.get("historical_context")
             if not historical_context and data.get("rag_context"):
                 historical_context = data.get("rag_context")
-                
+
             severity_score = data.get("severity_score", 30)
             if data.get("policy_data") and isinstance(data.get("policy_data"), dict):
                 severity_score = int(data.get("policy_data").get("min_confidence", 50))
-                
-            # invoke engine
+
             verdict = await engine.get_consensus_verdict(
                 incident_details=incident_details,
                 historical_context=historical_context or [],
@@ -54,7 +52,8 @@ async def main():
             logger.error(f"Error processing consensus request: {e}")
             response = {"status": "error", "error": str(e)}
 
-        await nc.publish(reply, json.dumps(response).encode())
+        if reply:
+            await nc.publish(reply, json.dumps(response).encode())
 
     # Subscribe to target subject with queue group
     await nc.subscribe("ai.engine.consensus", queue="consensus-service-group", cb=request_handler)

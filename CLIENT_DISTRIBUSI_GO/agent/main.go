@@ -770,74 +770,46 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		return map[string]interface{}{"status": "error", "message": "No snapshot found to rollback"}
 
 	case "UPDATE_AGENT":
-		urlStr, _ := params["download_url"].(string)
-		expectedHash, _ := params["sha256"].(string)
-		if urlStr == "" || expectedHash == "" {
-			return map[string]interface{}{"status": "error", "message": "Missing download_url or sha256"}
-		}
-
-		fmt.Printf("[OTA UPDATE] Received secure update request from %s\n", urlStr)
-
-		// 1. Download to temp file
-		tmpFile := filepath.Join(os.TempDir(), "osi_agent_update.exe")
-		resp, err := http.Get(urlStr)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Download failed: " + err.Error()}
-		}
-		defer resp.Body.Close()
-
-		out, err := os.Create(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to create temp file: " + err.Error()}
-		}
-		_, err = io.Copy(out, resp.Body)
-		out.Close()
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to write temp file: " + err.Error()}
-		}
-
-		// 2. Verify SHA-256 Signature
-		f, err := os.Open(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to open downloaded file: " + err.Error()}
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return map[string]interface{}{"status": "error", "message": "Hashing failed: " + err.Error()}
-		}
-		f.Close()
-		actualHash := hex.EncodeToString(h.Sum(nil))
-		if actualHash != expectedHash {
-			os.Remove(tmpFile)
-			return map[string]interface{}{"status": "error", "message": fmt.Sprintf("Hash mismatch. Expected: %s, Got: %s (Malware prevention active)", expectedHash, actualHash)}
-		}
-
-		// 3. Replace executable
 		exePath, err := os.Executable()
 		if err != nil {
 			return map[string]interface{}{"status": "error", "message": "Failed to get executable path: " + err.Error()}
 		}
+
+		fmt.Printf("[OTA UPDATE] Verifying signed update request...\n")
+		tmpFile, err := verifyAndStageOTA(params, exePath)
+		if err != nil {
+			return map[string]interface{}{"status": "error", "message": "OTA security verification failed: " + err.Error()}
+		}
+
+		// Replace executable atomically after ECDSA + SHA-256 verification
 		oldPath := exePath + ".old"
 		_ = os.Remove(oldPath)
 		if err := os.Rename(exePath, oldPath); err != nil {
+			_ = os.Remove(tmpFile)
 			return map[string]interface{}{"status": "error", "message": "Failed to rename current executable: " + err.Error()}
 		}
 		if err := os.Rename(tmpFile, exePath); err != nil {
 			_ = os.Rename(oldPath, exePath) // rollback
+			_ = os.Remove(tmpFile)
 			return map[string]interface{}{"status": "error", "message": "Failed to install new executable: " + err.Error()}
 		}
 
-		// 4. Restart service quietly via detached script
-		batPath := filepath.Join(os.TempDir(), "osi_update_restart.bat")
-		batContent := "@echo off\r\ntimeout /t 2 /nobreak\r\nnet stop \"OSI AI Agent\"\r\nnet start \"OSI AI Agent\"\r\ndel \"%~f0\"\r\n"
-		os.WriteFile(batPath, []byte(batContent), 0644)
+		// Restart service cleanly using an exclusive temp script in exe dir
+		batFile, batErr := os.CreateTemp(filepath.Dir(exePath), ".osi_restart_*.bat")
+		if batErr != nil {
+			batFile, batErr = os.CreateTemp("", "osi_restart_*.bat")
+		}
+		if batErr == nil {
+			batPath := batFile.Name()
+			batContent := "@echo off\r\ntimeout /t 2 /nobreak\r\nnet stop \"OSI AI Agent\"\r\nnet start \"OSI AI Agent\"\r\ndel \"%~f0\"\r\n"
+			_, _ = batFile.WriteString(batContent)
+			_ = batFile.Close()
+			cmdObj := exec.Command("cmd.exe", "/C", "start", "/b", batPath)
+			cmdObj.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+			_ = cmdObj.Start()
+		}
 
-		cmdObj := exec.Command("cmd.exe", "/C", "start", "/b", batPath)
-		cmdObj.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		cmdObj.Start()
-
-		return map[string]interface{}{"status": "success", "message": "Secure OTA update verified and applied. Restarting agent..."}
+		return map[string]interface{}{"status": "success", "message": "ECDSA-signed OTA update verified and applied. Restarting agent..."}
 
 	case "START_CHAOS":
 		b, _ := json.Marshal(params)
@@ -922,16 +894,19 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 				}
 			}
 
-			// Sprint T: Replace {target} placeholder for dynamic diagnostic commands
+			// Sprint T: Replace {target} placeholder for dynamic diagnostic commands after strict validation
 			var finalArgs []string
 			targetVal, _ := params["target"].(string)
+			targetVal = strings.TrimSpace(targetVal)
 			for _, arg := range capDef.Args {
 				if strings.Contains(arg, "{target}") {
-					if targetVal != "" {
-						arg = strings.ReplaceAll(arg, "{target}", targetVal)
-					} else {
+					if targetVal == "" {
 						return map[string]interface{}{"status": "error", "message": "Missing required 'target' parameter for this command."}
 					}
+					if !isValidNetworkTarget(targetVal) {
+						return map[string]interface{}{"status": "error", "message": fmt.Sprintf("INVALID_TARGET: Diagnostic target '%s' failed security validation.", targetVal)}
+					}
+					arg = strings.ReplaceAll(arg, "{target}", targetVal)
 				}
 				finalArgs = append(finalArgs, arg)
 			}
@@ -1103,26 +1078,20 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 			out := runCommand("schtasks", "/query", "/fo", "csv", "/v")
 			return map[string]interface{}{"status": "success", "tasks": out}
 		case "run":
-			if taskName == "" {
-				return map[string]interface{}{"status": "error", "message": "Missing task_name"}
+			if !isAllowedScheduledTaskName(taskName) {
+				return map[string]interface{}{"status": "error", "message": "ACTION_BLOCKED: task_name must match OSI-* allowlist"}
 			}
-			out := runCommand("schtasks", "/run", "/tn", taskName)
+			out := runCommand("schtasks", "/run", "/tn", strings.TrimSpace(taskName))
 			return map[string]interface{}{"status": "success", "message": out}
 		case "delete":
-			if taskName == "" {
-				return map[string]interface{}{"status": "error", "message": "Missing task_name"}
+			if !isAllowedScheduledTaskName(taskName) {
+				return map[string]interface{}{"status": "error", "message": "ACTION_BLOCKED: task_name must match OSI-* allowlist"}
 			}
-			out := runCommand("schtasks", "/delete", "/tn", taskName, "/f")
+			out := runCommand("schtasks", "/delete", "/tn", strings.TrimSpace(taskName), "/f")
 			return map[string]interface{}{"status": "success", "message": out}
 		case "create":
-			cmdPath, _ := params["cmd_path"].(string)
-			args, _ := params["arguments"].(string)
-			trigger, _ := params["trigger"].(string)
-			if taskName == "" || cmdPath == "" || trigger == "" {
-				return map[string]interface{}{"status": "error", "message": "Missing required parameters task_name, cmd_path, trigger"}
-			}
-			out := runCommand("schtasks", "/create", "/tn", taskName, "/tr", fmt.Sprintf("\"%s %s\"", cmdPath, args), "/sc", trigger)
-			return map[string]interface{}{"status": "success", "message": out}
+			// Arbitrary task creation via remote SCH_TASK is disabled to prevent command persistence RCE.
+			return map[string]interface{}{"status": "error", "message": "ACTION_NOT_SUPPORTED: Arbitrary scheduled task creation is disabled by security policy"}
 		default:
 			return map[string]interface{}{"status": "error", "message": "Invalid scheduled task action"}
 		}
@@ -1192,12 +1161,15 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		mask, _ := params["mask"].(string)
 		gw, _ := params["gateway"].(string)
 		metric, _ := params["metric"].(string)
-		if dest == "" || mask == "" || gw == "" {
-			return map[string]interface{}{"status": "error", "message": "Missing destination, mask, or gateway"}
+		if !isValidIPAddress(dest) || !isValidIPAddress(mask) || !isValidIPAddress(gw) {
+			return map[string]interface{}{"status": "error", "message": "Invalid IP format for destination, mask, or gateway"}
 		}
-		args := []string{"add", dest, "mask", mask, gw}
+		args := []string{"add", strings.TrimSpace(dest), "mask", strings.TrimSpace(mask), strings.TrimSpace(gw)}
 		if metric != "" {
-			args = append(args, "metric", metric)
+			if _, convErr := strconv.Atoi(strings.TrimSpace(metric)); convErr != nil {
+				return map[string]interface{}{"status": "error", "message": "Invalid metric value"}
+			}
+			args = append(args, "metric", strings.TrimSpace(metric))
 		}
 		out := runCommand("route", args...)
 		return map[string]interface{}{"status": "success", "message": out}
@@ -1219,10 +1191,10 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 			d, _ := r["dest"].(string)
 			m, _ := r["mask"].(string)
 			g, _ := r["gw"].(string)
-			if d == "" || m == "" || g == "" {
+			if !isValidIPAddress(d) || !isValidIPAddress(m) || !isValidIPAddress(g) {
 				continue
 			}
-			out := runCommand("route", "add", d, "mask", m, g)
+			out := runCommand("route", "add", strings.TrimSpace(d), "mask", strings.TrimSpace(m), strings.TrimSpace(g))
 			results = append(results, fmt.Sprintf("[%s via %s] %s", d, g, strings.TrimSpace(out)))
 		}
 		return map[string]interface{}{"status": "success", "synced": len(routes), "results": results}
@@ -1261,8 +1233,9 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 
 	case "DEVICE_NAME_BY_IP":
 		ip, _ := params["ip"].(string)
-		if ip == "" {
-			return map[string]interface{}{"status": "error", "message": "Missing ip parameter"}
+		ip = strings.TrimSpace(ip)
+		if !isValidIPAddress(ip) {
+			return map[string]interface{}{"status": "error", "message": "Invalid ip parameter"}
 		}
 		// Use nbtstat + nslookup for hostname resolution
 		nbtOut := runCommand("nbtstat", "-A", ip)
@@ -1340,23 +1313,26 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 				}
 				time.Sleep(500 * time.Millisecond)
 			}
-			// Fallback: jika tray tidak jalan, gunakan msg.exe untuk bypass Session 0 Isolation
+			// Fallback: jika tray tidak jalan, gunakan msg.exe & WinForms PowerShell via environment vars (zero script interpolation)
 			popMsg := fmt.Sprintf("%s\n\n%s", title, message)
 			_ = runCommand("msg.exe", "*", "/TIME:15", popMsg)
 
-			psCmd := fmt.Sprintf(`
-				Add-Type -AssemblyName System.Windows.Forms
-				$notify = New-Object System.Windows.Forms.NotifyIcon
-				$notify.Icon = [System.Drawing.SystemIcons]::Warning
-				$notify.Visible = $true
-				$notify.BalloonTipTitle = '%s'
-				$notify.BalloonTipText = '%s'
-				$notify.BalloonTipIcon = 'Warning'
-				$notify.ShowBalloonTip(8000)
-				Start-Sleep -Milliseconds 8500
-				$notify.Dispose()
-			`, title, message)
-			_ = runCommand("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", psCmd)
+			const staticNotifyScript = `
+Add-Type -AssemblyName System.Windows.Forms
+$notify = New-Object System.Windows.Forms.NotifyIcon
+$notify.Icon = [System.Drawing.SystemIcons]::Warning
+$notify.Visible = $true
+$notify.BalloonTipTitle = [string]$env:OSI_NOTIF_TITLE
+$notify.BalloonTipText = [string]$env:OSI_NOTIF_MSG
+$notify.BalloonTipIcon = 'Warning'
+$notify.ShowBalloonTip(8000)
+Start-Sleep -Milliseconds 8500
+$notify.Dispose()
+`
+			psCmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", staticNotifyScript)
+			psCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+			psCmd.Env = append(os.Environ(), "OSI_NOTIF_TITLE="+title, "OSI_NOTIF_MSG="+message)
+			_ = psCmd.Run()
 			fmt.Printf("[AGENT] SHOW_NOTIFICATION displayed via msg.exe & PowerShell fallback\n")
 		}()
 		return map[string]interface{}{

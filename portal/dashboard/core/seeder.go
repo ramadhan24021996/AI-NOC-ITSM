@@ -482,9 +482,10 @@ func SeedProductionBaselineData(db *gorm.DB) error {
 	db.Table("security_policy_rules").Count(&secCount)
 	if secCount == 0 {
 		rules := []map[string]interface{}{
-			{"rule_name": "AUTONOMOUS_SAFE_EXECUTION", "min_confidence": 0.85, "action_allowed": "ALLOW", "updated_at": now},
-			{"rule_name": "HITL_MANDATORY_HIGH_RISK", "min_confidence": 0.95, "action_allowed": "REQUIRE_APPROVAL", "updated_at": now},
-			{"rule_name": "CRITICAL_INFRASTRUCTURE_PROTECTION", "min_confidence": 0.99, "action_allowed": "REQUIRE_APPROVAL", "updated_at": now},
+			{"rule_name": "LOW_SEVERITY", "min_confidence": 0.40, "action_allowed": "AUTO_EXECUTE", "updated_at": now},
+			{"rule_name": "MEDIUM_SEVERITY", "min_confidence": 0.60, "action_allowed": "REQUIRE_APPROVAL", "updated_at": now},
+			{"rule_name": "HIGH_SEVERITY", "min_confidence": 0.80, "action_allowed": "REQUIRE_APPROVAL", "updated_at": now},
+			{"rule_name": "CRITICAL_SEVERITY", "min_confidence": 0.90, "action_allowed": "REQUIRE_APPROVAL", "updated_at": now},
 		}
 		for _, r := range rules {
 			db.Table("security_policy_rules").Create(&r)

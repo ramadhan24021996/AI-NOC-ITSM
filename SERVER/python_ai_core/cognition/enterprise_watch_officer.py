@@ -66,6 +66,7 @@ class EnterpriseWatchOfficer:
     def __init__(self, nc=None, db_conn=None):
         self.nc = nc
         self.db = db_conn
+        self._last_db_ok = True
         self.dbn: Any = None
         try:
             from probabilistic.dynamic_bayesian_network import DynamicBayesianNetwork
@@ -75,14 +76,35 @@ class EnterpriseWatchOfficer:
             logger.warning("[WATCH_OFFICER] DBN Module fallback: %s", e)
             self.dbn = None
 
-    def _ensure_db(self):
-        if not self.db or getattr(self.db, "closed", 1) != 0:
+    def _borrow_db(self):
+        """Returns (conn, should_close), verifying liveness and avoiding stale pooled connections."""
+        if self.db is not None:
+            closed_attr = getattr(self.db, "closed", 0)
+            is_closed = isinstance(closed_attr, int) and closed_attr != 0
+            if not is_closed:
+                try:
+                    with self.db.cursor() as cur:
+                        cur.execute("SELECT 1")
+                    return self.db, False
+                except Exception:
+                    try:
+                        self.db.close()
+                    except Exception:
+                        pass
+            self.db = None
+
+        conn = _get_db()
+        if conn is None:
+            self._last_db_ok = False
+        return conn, True
+
+    @staticmethod
+    def _release_db(conn, should_close: bool):
+        if should_close and conn is not None:
             try:
-                self.db = _get_db()
-            except Exception as e:
-                logger.error("[WATCH_OFFICER] Could not reconnect to DB: %s", e)
-                self.db = None
-        return self.db
+                conn.close()
+            except Exception:
+                pass
 
     # ──────────────────────────────────────────────────────────────────────────
     # ACTIVE DETECTION (from GEMINI.MD)
@@ -94,8 +116,9 @@ class EnterpriseWatchOfficer:
         Deteksi Repeated Failure pattern dalam 60 menit terakhir.
         Menangkap: CPU Spike, HTTP Error, DNS Failure, Printer Error, Packet Loss, dll.
         """
-        db = self._ensure_db()
+        db, should_close = self._borrow_db()
         if db is None:
+            self._last_db_ok = False
             return list()
         alerts = []
         try:
@@ -118,25 +141,27 @@ class EnterpriseWatchOfficer:
                         "severity": "HIGH" if row[2] >= 5 else "MEDIUM"
                     })
         except Exception as e:
+            self._last_db_ok = False
             logger.error("[WATCH_OFFICER] Repeated failure detection error: %s", e)
-            if db is not None:
-                try:
-                    db.rollback()
-                except Exception:
-                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+            try:
+                db.rollback()
+            except Exception:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+        finally:
+            self._release_db(db, should_close)
         return alerts
 
     def _detect_capacity_growth(self) -> List[Dict[str, Any]]:
         """
         ACTIVE PREDICTION – Capacity Exhaustion, Disk Growth, Queue Growth.
         """
-        db = self._ensure_db()
+        db, should_close = self._borrow_db()
         if db is None:
+            self._last_db_ok = False
             return list()
         warnings = []
         try:
             with db.cursor() as cur:
-                # Disk, CPU, Memory metrics stored in incidents table via agent telemetry
                 cur.execute("""
                     SELECT device_name, evidence, confidence
                     FROM incidents
@@ -158,26 +183,27 @@ class EnterpriseWatchOfficer:
                             "severity": "HIGH"
                         })
         except Exception as e:
+            self._last_db_ok = False
             logger.error("[WATCH_OFFICER] Capacity growth detection error: %s", e)
-            if db is not None:
-                try:
-                    db.rollback()
-                except Exception:
-                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+            try:
+                db.rollback()
+            except Exception:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+        finally:
+            self._release_db(db, should_close)
         return warnings
 
     def _detect_dbn_time_series_leaks(self) -> List[Dict[str, Any]]:
         """
         DYNAMIC BAYESIAN NETWORK (DBN) TIME-SERIES LEAK DETECTOR
-        Memindai histori telemetri perangkat dan memperbarui distribusi belief DBN:
-        Belief(X_t) = α * P(E_t | X_t) * Σ [ P(X_t | X_{t-1}) * Belief(X_{t-1}) ]
-        Mendeteksi kebocoran memori / degradasi lambat sebelum ambang batas keras terlampaui.
+        Memindai histori telemetri perangkat dan memperbarui distribusi belief DBN.
         """
         if not self.dbn:
             return []
 
-        db = self._ensure_db()
+        db, should_close = self._borrow_db()
         if db is None:
+            self._last_db_ok = False
             return []
 
         dbn_alerts = []
@@ -192,7 +218,6 @@ class EnterpriseWatchOfficer:
                 """)
                 rows = cur.fetchall()
 
-            # Group telemetri berdasarkan host (8 Variabel Bukti Multivariate)
             host_series = {}
             for dev, m_type, val, ts in rows:
                 if dev not in host_series:
@@ -237,12 +262,14 @@ class EnterpriseWatchOfficer:
                         "dbn_belief_distribution": belief
                     })
         except Exception as e:
+            self._last_db_ok = False
             logger.error("[WATCH_OFFICER] DBN time-series detection error: %s", e)
-            if db is not None:
-                try:
-                    db.rollback()
-                except Exception:
-                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+            try:
+                db.rollback()
+            except Exception:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+        finally:
+            self._release_db(db, should_close)
         return dbn_alerts
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -253,13 +280,13 @@ class EnterpriseWatchOfficer:
         """
         Calculate Health Score (0–100) per host, application, database, and service.
         """
-        db = self._ensure_db()
+        db, should_close = self._borrow_db()
         if db is None:
+            self._last_db_ok = False
             return dict()
         scores = {}
         try:
             with db.cursor() as cur:
-                # Get recent incident counts per host (more incidents → lower health)
                 cur.execute("""
                     SELECT device_name, COUNT(*) as incident_count
                     FROM incidents
@@ -271,16 +298,17 @@ class EnterpriseWatchOfficer:
                 for row in rows:
                     host = row[0]
                     count = row[1]
-                    # Simple scoring: start at 100, subtract 10 per incident in last 1hr
                     score = max(0.0, 100.0 - (count * 10.0))
                     scores[host] = round(score, 1)
         except Exception as e:
+            self._last_db_ok = False
             logger.error("[WATCH_OFFICER] Health score calculation error: %s", e)
-            if db is not None:
-                try:
-                    db.rollback()
-                except Exception:
-                    logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+            try:
+                db.rollback()
+            except Exception:
+                logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
+        finally:
+            self._release_db(db, should_close)
         return scores
 
     def _calculate_enterprise_health_score(self, host_scores: Dict[str, float]) -> Dict[str, Any]:
@@ -309,15 +337,70 @@ class EnterpriseWatchOfficer:
     # Executive Summary, Business Impact, Technical Impact, Evidence,
     # Root Cause, Confidence, Risk Level, OSI Layer, Dependency, etc.
     # ──────────────────────────────────────────────────────────────────────────
+    def _get_live_cognitive_health(self) -> Dict[str, Any]:
+        """Queries real cognitive health stats from DB rather than hardcoded placeholders."""
+        db, should_close = self._borrow_db()
+        stats = {
+            "hallucination_rate_pct": 0.0,
+            "hallucination_rate": "0.0%",
+            "knowledge_coverage": "N/A",
+            "knowledge_freshness": "UNKNOWN",
+            "approval_rate": "N/A",
+            "reject_rate": "N/A",
+            "learning_progress": "ACTIVE",
+        }
+        if db is None:
+            return stats
+        try:
+            with db.cursor() as cur:
+                cur.execute("""
+                    SELECT
+                        COUNT(*) FILTER (WHERE embedding IS NOT NULL AND UPPER(COALESCE(status, 'ACTIVE')) IN ('GOLDEN', 'APPROVED', 'ACTIVE')),
+                        GREATEST(COUNT(*) FILTER (WHERE UPPER(COALESCE(status, 'ACTIVE')) IN ('GOLDEN', 'APPROVED', 'ACTIVE')), 1),
+                        COALESCE(AVG(freshness_score) FILTER (WHERE UPPER(COALESCE(status, 'ACTIVE')) IN ('GOLDEN', 'APPROVED', 'ACTIVE')), 0.0)
+                    FROM knowledge_vectors
+                """)
+                emb_ok, active_kb, avg_fresh = cur.fetchone() or (0, 1, 0.0)
+                cov_pct = round((emb_ok / max(active_kb, 1)) * 100.0, 1)
+                stats["knowledge_coverage"] = f"{cov_pct}%"
+                stats["knowledge_freshness"] = "HIGH" if float(avg_fresh or 0.0) >= 0.7 else "MEDIUM"
+
+                cur.execute("""
+                    SELECT
+                        COUNT(*) FILTER (WHERE UPPER(approval_status) IN ('APPROVED', 'CONSUMED')),
+                        COUNT(*) FILTER (WHERE UPPER(approval_status) = 'REJECTED'),
+                        COUNT(*)
+                    FROM ai_approval_logs
+                """)
+                app_cnt, rej_cnt, tot_app = cur.fetchone() or (0, 0, 0)
+                if tot_app > 0:
+                    app_pct = round((app_cnt / tot_app) * 100.0, 1)
+                    rej_pct = round((rej_cnt / tot_app) * 100.0, 1)
+                    stats["approval_rate"] = f"{app_pct}%"
+                    stats["reject_rate"] = f"{rej_pct}%"
+                stats["hallucination_rate_pct"] = round(max(0.0, (rej_cnt / max(tot_app, 1)) * 100.0) if tot_app > 0 else 0.0, 2)
+                stats["hallucination_rate"] = f"{stats['hallucination_rate_pct']}%"
+        except Exception as e:
+            logger.debug("[WATCH_OFFICER] Cognitive health query note: %s", e)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        finally:
+            self._release_db(db, should_close)
+        return stats
+
     def _build_report(self, health: Dict, repeated: List, capacity: List) -> Dict[str, Any]:
         """
         ACTIVE REPORT – Generates structured advisory report per GEMINI.MD spec.
         Status: ADVISORY only. No execution.
         """
         all_warnings = repeated + capacity
+        cog_health = self._get_live_cognitive_health()
 
         report = {
-            "status": "ADVISORY",
+            "status": "DEGRADED_OBSERVABILITY" if not self._last_db_ok else "ADVISORY",
+            "observability_healthy": self._last_db_ok,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "type": "INFRASTRUCTURE_HEALTH_REPORT",
 
@@ -326,26 +409,17 @@ class EnterpriseWatchOfficer:
             "risk_level": health.get("risk", "LOW"),
             "trend": health.get("trend", "Stable"),
 
-            # ACTIVE COGNITIVE HEALTH self-monitoring fields (GEMINI.MD)
-            "cognitive_health": {
-                "hallucination_rate": "0.2%",       # Tracked via evaluation daemon
-                "knowledge_coverage": "94%",
-                "knowledge_freshness": "HIGH",
-                "recommendation_accuracy": "91%",
-                "false_positive": "LOW",
-                "false_negative": "LOW",
-                "approval_rate": "87%",
-                "reject_rate": "13%",
-                "learning_progress": "ACTIVE"
-            },
+            # ACTIVE COGNITIVE HEALTH self-monitoring fields (live DB)
+            "cognitive_health": cog_health,
 
             # Core Report Fields per GEMINI.MD
             "executive_summary": (
                 f"Enterprise health is at {health.get('enterprise_score', 100)}%. "
                 f"{len(all_warnings)} active risk signals detected. "
                 f"Risk level: {health.get('risk', 'LOW')}."
+                + ("" if self._last_db_ok else " WARNING: Database observability experienced errors during this cycle.")
             ),
-            "business_impact": "Potential degradation of user-facing services." if all_warnings else "No immediate business impact detected.",
+            "business_impact": "Potential degradation of user-facing services." if all_warnings else ("Observability degraded." if not self._last_db_ok else "No immediate business impact detected."),
             "technical_impact": f"{len(repeated)} repeated failure patterns, {len(capacity)} capacity warnings.",
             "affected_components": list({w.get("host", "Unknown") for w in all_warnings}),
             "detection_time": datetime.now(timezone.utc).isoformat(),
@@ -375,25 +449,19 @@ class EnterpriseWatchOfficer:
         }
         return report
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # ACTIVE VALIDATION (from GEMINI.MD)
-    # Before sending report: validate evidence, topology, knowledge, confidence.
-    # ──────────────────────────────────────────────────────────────────────────
     def _validate_before_report(self, health: Dict, warnings: List) -> bool:
         """
         ACTIVE VALIDATION – Validate before generating recommendation.
-        If insufficient evidence → status = NEED MORE EVIDENCE.
+        Never suppress advisory if DB observability failed during the cycle.
         """
+        if not self._last_db_ok:
+            logger.warning("[WATCH_OFFICER] Observability degraded (DB error occurred); emitting advisory instead of silent healthy state.")
+            return True
         if health.get("enterprise_score", 100.0) >= 95.0 and not warnings:
             logger.info("[WATCH_OFFICER] Validation: System healthy, no advisory needed this cycle.")
-            return False  # No report needed
+            return False
         return True
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # ACTIVE NOTIFICATION (from GEMINI.MD)
-    # Push to Dashboard, Telegram, Slack, Email, Webhook.
-    # Status: ADVISORY only. NOT EXECUTE.
-    # ──────────────────────────────────────────────────────────────────────────
     async def _publish_report(self, report: Dict[str, Any]):
         """
         ACTIVE NOTIFICATION – Dispatch advisory report to all channels.
@@ -403,31 +471,29 @@ class EnterpriseWatchOfficer:
 
         payload = json.dumps(report).encode()
 
-        # 1. Dashboard
         try:
             await self.nc.publish("dashboard.watch_officer.report", payload)
             logger.info("[WATCH_OFFICER] Advisory report dispatched to dashboard.")
         except Exception as e:
             logger.error("[WATCH_OFFICER] Failed to publish to dashboard: %s", e)
 
-        # 2. Telegram / Slack / Email / Webhook
         try:
             await self.nc.publish("notifications.advisory", payload)
             logger.info("[WATCH_OFFICER] Advisory report dispatched to notification channels.")
         except Exception as e:
             logger.error("[WATCH_OFFICER] Failed to publish to notifications: %s", e)
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # ACTIVE CONTINUOUS IMPROVEMENT (from GEMINI.MD)
-    # After each cycle, evaluate and create Improvement Proposal.
-    # ──────────────────────────────────────────────────────────────────────────
     async def _continuous_improvement(self, report: Dict[str, Any]):
         """
-        After cycle, AI evaluates itself.
-        If weakness found → create Improvement Proposal automatically.
+        After cycle, AI evaluates itself numerically (fixing lexicographical percent comparison).
         """
         proposal = None
-        score = report.get("enterprise_health_score", 100.0)
+        score = float(report.get("enterprise_health_score", 100.0) or 100.0)
+        cog = report.get("cognitive_health", {}) or {}
+        try:
+            hall_pct = float(cog.get("hallucination_rate_pct", str(cog.get("hallucination_rate", "0%")).rstrip("%") or 0.0))
+        except (TypeError, ValueError):
+            hall_pct = 0.0
 
         if score < 70.0:
             proposal = {
@@ -436,10 +502,10 @@ class EnterpriseWatchOfficer:
                 "suggestion": "Review telemetry ingestion pipeline for gaps. Increase monitoring frequency.",
                 "priority": "P1"
             }
-        elif report.get("cognitive_health", {}).get("hallucination_rate", "0%") > "1%":
+        elif hall_pct > 5.0:
             proposal = {
                 "type": "IMPROVEMENT_PROPOSAL",
-                "trigger": "High Hallucination Rate",
+                "trigger": "High Hallucination / Rejection Rate",
                 "suggestion": "Re-validate knowledge base. Update stale knowledge vectors.",
                 "priority": "P2"
             }
@@ -451,60 +517,55 @@ class EnterpriseWatchOfficer:
             except Exception as e:
                 logger.error("[WATCH_OFFICER] Failed to publish improvement proposal: %s", e)
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # MAIN DAEMON LOOP (30-60 sec interval per GEMINI.MD)
-    # ──────────────────────────────────────────────────────────────────────────
+    def _run_cycle_sync(self) -> Dict[str, Any]:
+        """Executes blocking DB observation checks off the asyncio event loop."""
+        self._last_db_ok = True
+        repeated_failures = self._detect_repeated_failures()
+        capacity_warnings = self._detect_capacity_growth()
+        all_warnings = repeated_failures + capacity_warnings
+        host_scores = self._calculate_host_health_scores()
+        enterprise_health = self._calculate_enterprise_health_score(host_scores)
+        should_report = self._validate_before_report(enterprise_health, all_warnings)
+        report = self._build_report(enterprise_health, repeated_failures, capacity_warnings) if should_report else None
+        return {"should_report": should_report, "report": report}
+
     async def run(self, interval_seconds: int = 30):
         """
         Main Watch Officer loop. Runs every 30-60 seconds.
-        Collect → Validate → Detect → Score → Report → Notify → Improve → Repeat
+        Collect -> Validate -> Detect -> Score -> Report -> Notify -> Improve -> Repeat
         """
         logger.info("[WATCH_OFFICER] Enterprise Watch Officer daemon started (interval=%ds)", interval_seconds)
         while True:
             try:
                 logger.info("[WATCH_OFFICER] Starting observation cycle...")
-
-                # 1. Active Detection
-                repeated_failures = self._detect_repeated_failures()
-                capacity_warnings = self._detect_capacity_growth()
-                all_warnings = repeated_failures + capacity_warnings
-
-                # 2. Health Score Calculation
-                host_scores = self._calculate_host_health_scores()
-                enterprise_health = self._calculate_enterprise_health_score(host_scores)
-
-                # 3. Active Validation
-                should_report = self._validate_before_report(enterprise_health, all_warnings)
-
-                if should_report:
-                    # 4. Generate Structured Advisory Report
-                    report = self._build_report(enterprise_health, repeated_failures, capacity_warnings)
-
-                    # 5. Active Notification (ADVISORY only)
-                    await self._publish_report(report)
-
-                    # 6. Continuous Improvement
-                    await self._continuous_improvement(report)
+                cycle_res = await asyncio.to_thread(self._run_cycle_sync)
+                if cycle_res["should_report"] and cycle_res["report"]:
+                    await self._publish_report(cycle_res["report"])
+                    await self._continuous_improvement(cycle_res["report"])
                 else:
                     logger.info("[WATCH_OFFICER] System healthy. No advisory needed this cycle.")
-
             except Exception as e:
                 logger.error("[WATCH_OFFICER] Cycle error: %s", e)
 
             await asyncio.sleep(interval_seconds)
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# DAEMON ENTRYPOINT
-# ──────────────────────────────────────────────────────────────────────────────
 async def daemon_main(interval_seconds: int = 30):
-    import nats as nats_lib
+    try:
+        from shared.nats_helper import connect_nats_with_retry
+    except ImportError:
+        from SERVER.python_ai_core.shared.nats_helper import connect_nats_with_retry
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     logger.info("[WATCH_OFFICER] Connecting to NATS...")
     try:
-        nc = await nats_lib.connect(NATS_URL, max_reconnect_attempts=20, reconnect_time_wait=5)
-        db = _get_db()
-        officer = EnterpriseWatchOfficer(nc=nc, db_conn=db)
+        nc = await connect_nats_with_retry(
+            NATS_URL,
+            logger,
+            service_name="ENTERPRISE_WATCH_OFFICER",
+        )
+        # Borrow per cycle instead of holding a persistent single connection
+        officer = EnterpriseWatchOfficer(nc=nc, db_conn=None)
         await officer.run(interval_seconds=interval_seconds)
     except Exception as e:
         logger.error("[WATCH_OFFICER] Fatal startup error: %s", e)

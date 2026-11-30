@@ -223,6 +223,17 @@ services:
       - LAUNCHER_HOST_IP=host.docker.internal
       - NETDATA_MASTER_URL=http://host.docker.internal:19999
       - TELEGRAM_BOT_TOKEN_CONFIGURED=${TELEGRAM_BOT_TOKEN:+true}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-}
+      - SMTP_TLS_MODE=${SMTP_TLS_MODE:-starttls}
+      - WHATSAPP_API_URL=${WHATSAPP_API_URL:-}
+      - WHATSAPP_API_TOKEN=${WHATSAPP_API_TOKEN:-}
+      - WHATSAPP_API_PROVIDER=${WHATSAPP_API_PROVIDER:-}
+      - WHATSAPP_AUTH_HEADER=${WHATSAPP_AUTH_HEADER:-Authorization}
       - N8N_URL=${N8N_URL:-http://host.docker.internal:5678}
       - DEV_MODE=${DEV_MODE:-false}  # [R-07] secure default
       # JARVIS Voice API Server — Go proxy target (jarvis_api.go)

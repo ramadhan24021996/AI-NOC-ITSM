@@ -3,25 +3,16 @@ import json
 import logging
 import os
 import sys
-import nats
-import psycopg2
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from shared import db_pool
+from shared.nats_helper import connect_nats_with_retry
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("DLQ_SERVICE")
 
-import re
-from shared import db_pool
-
 NATS_URL = os.environ.get("NATS_URL", "nats://nats:4222")
-_SAFE_NATS_URL = re.sub(r"://[^@]+@", "://***@", NATS_URL)
-
-DB_HOST = os.environ.get("DB_HOST", "postgres")
-DB_PORT = os.environ.get("DB_PORT", "5432")
-DB_NAME = os.environ.get("DB_NAME", "osi_system")
-DB_USER = os.environ.get("DB_USER", "postgres")
-DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
 
 def get_db_connection():
     try:
@@ -30,36 +21,44 @@ def get_db_connection():
         logger.error(f"Failed to connect to database: {e}")
         return None
 
+def _persist_dlq_sync(subject: str, data: dict):
+    conn = get_db_connection()
+    if not conn:
+        return
+    try:
+        with conn.cursor() as cur:
+            reason = data.get("error_reason") or f"DLQ event on {subject}"
+            site_id = data.get("site_id") or "global"
+            cur.execute("""
+                INSERT INTO dlq_hybrid (payload, reason, status, site_id, created_at)
+                VALUES (%s, %s, %s, %s, NOW())
+            """, (json.dumps(data), reason, "PENDING", site_id))
+            conn.commit()
+    except Exception as db_err:
+        logger.error(f"Failed to insert into dlq_hybrid: {db_err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
 async def daemon():
-    nc = await nats.connect(NATS_URL)
-    logger.info(f"Connected to NATS at {_SAFE_NATS_URL} for DLQ Processing.")
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="DLQ_SERVICE",
+    )
 
     async def dlq_handler(msg):
         subject = msg.subject
         try:
             data = json.loads(msg.data.decode())
             logger.warning(f"Received DLQ message on {subject}: {data}")
-            
-            # Persist to database
-            conn = get_db_connection()
-            if conn:
-                try:
-                    with conn.cursor() as cur:
-                        reason = data.get("error_reason") or f"DLQ event on {subject}"
-                        site_id = data.get("site_id") or "global"
-                        cur.execute("""
-                            INSERT INTO dlq_hybrid (payload, reason, status, site_id, created_at)
-                            VALUES (%s, %s, %s, %s, NOW())
-                        """, (json.dumps(data), reason, "PENDING", site_id))
-                        conn.commit()
-                except Exception as db_err:
-                    logger.error(f"Failed to insert into dlq_hybrid: {db_err}")
-                    conn.rollback()
-                finally:
-                    conn.close()
-                    
-            # PENDING_REVIEW: Send Telegram Alert via HTTP request to Telegram Bot API
-            
+            await asyncio.to_thread(_persist_dlq_sync, subject, data)
         except Exception as e:
             logger.error(f"Error processing DLQ message: {e}")
 

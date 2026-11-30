@@ -16,6 +16,9 @@ import (
 
 // DeleteSite deletes a physical site from the fleet admin dashboard (real DB execution, cascading & validation).
 func (h *Handler) DeleteSite(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	siteID := strings.TrimSpace(c.Param("id"))
 	if siteID == "" {
 		siteID = strings.TrimSpace(c.Param("site_id"))
@@ -188,6 +191,9 @@ func (h *Handler) DeleteSite(c *gin.Context) {
 
 // SaveDevice saves or updates a device in fleet_devices (including IP, site_id, RustDesk/AnyDesk/VNC config, and cache invalidation).
 func (h *Handler) SaveDevice(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	var req struct {
 		PCName       string                 `json:"pc_name"`
 		SiteID       string                 `json:"site_id"`
@@ -398,6 +404,9 @@ func (h *Handler) GetFleetSites(c *gin.Context) {
 
 // SaveFleetSite creates or updates a site in fleet_sites table.
 func (h *Handler) SaveFleetSite(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	var req struct {
 		SiteID            string `json:"site_id"`
 		SiteName          string `json:"site_name"`
@@ -450,6 +459,9 @@ func (h *Handler) SaveFleetSite(c *gin.Context) {
 
 // DeleteFleetSite removes a site from fleet_sites table.
 func (h *Handler) DeleteFleetSite(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	siteID := c.Param("site_id")
 	if siteID == "" {
 		siteID = c.Query("site_id")

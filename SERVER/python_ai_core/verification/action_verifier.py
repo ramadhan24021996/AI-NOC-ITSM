@@ -58,7 +58,7 @@ class ActionVerifier:
         action_name: str = "",
         pc_name: str = "",
         expected_outcome: Optional[Dict[str, Any]] = None,
-        timeout_seconds: int = 30,
+        timeout_seconds: Optional[int] = None,
         **kwargs,
     ) -> Dict[str, Any]:
         try:
@@ -72,6 +72,7 @@ class ActionVerifier:
             device=pc_name or kwargs.get("device", "UNKNOWN"),
             snapshot_id=execution_id,
             expected_outcome=expected_outcome or {},
+            timeout_seconds=timeout_seconds,
         )
 
     def capture_pre_remediation_snapshot(self, device: str) -> dict:
@@ -199,7 +200,8 @@ class ActionVerifier:
         action: str, 
         device: str, 
         snapshot_id: str, 
-        expected_outcome: Dict[str, Any]
+        expected_outcome: Dict[str, Any],
+        timeout_seconds: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Active Listener + Polling Watchdog for verification.
@@ -213,7 +215,7 @@ class ActionVerifier:
         self._log_verification(incident_id, action, device, "VERIFYING", "Verification started", metrics={"pre_snapshot": pre_snapshot}, snapshot_id=snapshot_id)
         
         policy = VERIFICATION_POLICY.get(action.upper(), VERIFICATION_POLICY["DEFAULT"])
-        deadline_sec = policy["deadline_sec"]
+        deadline_sec = int(timeout_seconds) if timeout_seconds and int(timeout_seconds) >= 5 else policy["deadline_sec"]
         start_time = time.time()
         deadline = start_time + deadline_sec
         

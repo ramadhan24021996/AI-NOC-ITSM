@@ -368,32 +368,5 @@ def sync_knowledge_to_playbooks(conn=None) -> dict:
             except: logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
 
 
-def run_clarity_synthesizer():
-    # Execute SOP clarity synthesis logic
-    conn = PGConnection().__enter__()
-    cur = conn.cursor()
-    # (Same ingestion logic as above)
-    # connection returned to pool automatically
-
-    # Trigger Playbook Sync (Gate 2 Resolution)
-    sync_res = sync_knowledge_to_playbooks()
-    
-    # Trigger Automated Sandbox Promotion Engine
-    try:
-        from learning.sandbox_promotion_engine import SandboxPromotionEngine
-    except ImportError:
-        import sys
-        if "/app" not in sys.path:
-            sys.path.insert(0, "/app")
-        from sandbox_promotion_engine import SandboxPromotionEngine  # type: ignore
-    promoter = SandboxPromotionEngine()
-    promo_result = promoter.promote_sandbox_vectors()
-
-    logger.info(f"✅ SOP Clarity & Sandbox Promotion Complete:")
-    logger.info(f"   Active Playbooks Synced: {sync_res.get('synced_playbooks')}")
-    logger.info(f"   Promoted to GOLDEN:    {promo_result['promoted_golden']}")
-    return sync_res
-
-
 if __name__ == "__main__":
     sync_knowledge_to_playbooks()

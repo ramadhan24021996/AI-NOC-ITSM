@@ -2040,6 +2040,10 @@ var AiLiveFlow = {
 };
 
   window.AiLiveFlow = AiLiveFlow;
+  window.Panels = window.Panels || {};
+  window.Panels.ai_lifecycle_topology = {
+    load() { AiLiveFlow.init(); }
+  };
   window.UI = window.UI || {};
   window.UI.Organisms = window.UI.Organisms || {};
   window.UI.Organisms.AiLiveFlow = AiLiveFlow;

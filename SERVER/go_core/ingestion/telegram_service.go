@@ -35,20 +35,22 @@ func (s *TelegramService) SendIncidentAlert(clientID string, pcName string, inci
 		analysis, recommendation,
 	)
 
-	// 2. Prepare photo/screenshot if available
+	// 2. Prepare photo/screenshot if available (strictly confined to uploads/chat/)
 	var photoB64 string
 	if screenshotPath != "" {
-		// Read file from local disk. In docker/local, the uploaded files are saved in uploads/chat/
-		// Relative path: uploads/chat/xxx.jpg. Let's make it absolute.
-		absPath := screenshotPath
-		if !os.IsPathSeparator(screenshotPath[0]) {
-			absPath = "./" + screenshotPath
-		}
-		imgData, err := os.ReadFile(absPath)
-		if err == nil {
-			photoB64 = base64.StdEncoding.EncodeToString(imgData)
+		if safeRel, ok := sanitizeChatAttachmentPath(screenshotPath); ok {
+			absPath := "./" + safeRel
+			imgData, err := os.ReadFile(absPath)
+			if err != nil {
+				imgData, err = os.ReadFile("/app/" + safeRel)
+			}
+			if err == nil {
+				photoB64 = base64.StdEncoding.EncodeToString(imgData)
+			} else {
+				fmt.Printf("[TELEGRAM ERROR] Failed to read screenshot file %s: %v\n", absPath, err)
+			}
 		} else {
-			fmt.Printf("[TELEGRAM ERROR] Failed to read screenshot file %s: %v\n", absPath, err)
+			fmt.Printf("[TELEGRAM SECURITY] Blocked unsafe screenshot path: %s\n", screenshotPath)
 		}
 	}
 
@@ -77,14 +79,14 @@ func (s *TelegramService) SendIncidentAlert(clientID string, pcName string, inci
 		return 0, err
 	}
 
-	// 5. Calculate HMAC signature
+	// 5. Calculate HMAC signature (fail-closed: never fall back to a hardcoded secret)
+	secret, ok := getRelayHMACSecret()
+	if !ok {
+		return 0, fmt.Errorf("relay HMAC secret is not configured")
+	}
+
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	msgToSign := append([]byte(ts), payloadBytes...)
-
-	secret := []byte("EnterpriseSecureRelay2026_HMAC_KEY_123")
-	if envSecret := os.Getenv("HMAC_SECRET"); envSecret != "" {
-		secret = []byte(envSecret)
-	}
 
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(msgToSign)

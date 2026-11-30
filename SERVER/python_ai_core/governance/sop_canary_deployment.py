@@ -76,6 +76,13 @@ class SOPCanaryDeploymentEngine:
                 "side_effects": 0,
                 "success_rate_pct": 0.0
             },
+            "control_metrics": {
+                "total_evaluations": 0,
+                "successes": 0,
+                "failures": 0,
+                "side_effects": 0,
+                "success_rate_pct": 0.0
+            },
             "history": [
                 {
                     "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -119,13 +126,41 @@ class SOPCanaryDeploymentEngine:
         logger.debug(f"[CANARY ROUTING] Incident '{incident_id}' slot={slot} < {traffic_pct}% -> Canary: {use_canary}")
         return use_canary, sop_to_use
 
-    def record_result(self, sop_id: str, is_success: bool, side_effect_detected: bool = False) -> Dict[str, Any]:
+    def record_result(
+        self,
+        sop_id: str,
+        is_success: bool,
+        side_effect_detected: bool = False,
+        arm: str = "canary",
+    ) -> Dict[str, Any]:
         """
-        Record execution result and trigger auto-promotion (10%->50%->100%) or instant rollback.
+        Record execution result for either 'canary' or 'control' arm.
+        P3-2 Fix: Control-arm metrics are tracked strictly in `control_metrics` and NEVER
+        pollute canary auto-promotion or canary rollback decisions.
         """
         entry = self.registry.get(sop_id)
         if not entry:
             return {"error": "SOP not found"}
+
+        arm_norm = str(arm or "canary").strip().lower()
+        if arm_norm == "control":
+            ctrl = entry.setdefault("control_metrics", {
+                "total_evaluations": 0,
+                "successes": 0,
+                "failures": 0,
+                "side_effects": 0,
+                "success_rate_pct": 0.0,
+            })
+            ctrl["total_evaluations"] += 1
+            if is_success and not side_effect_detected:
+                ctrl["successes"] += 1
+            else:
+                ctrl["failures"] += 1
+            if side_effect_detected:
+                ctrl["side_effects"] += 1
+            ctrl["success_rate_pct"] = round((ctrl["successes"] / ctrl["total_evaluations"]) * 100, 1)
+            self._save_registry()
+            return entry
 
         if entry["canary_stage"] == self.ROLLED_BACK:
             return entry

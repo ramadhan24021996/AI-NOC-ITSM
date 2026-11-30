@@ -162,7 +162,7 @@ class JarvisNOCBridge:
         try:
             if _HTTP_BACKEND == "httpx":
                 with httpx.Client(timeout=self.timeout) as client:
-                    resp = client.get(url, headers=self._headers, params=params or {})
+                    resp = client.get(url, headers=self._headers, params=params if params else None)
                     data = resp.json() if resp.status_code == 200 else {}
                     return NOCBridgeResponse(
                         success=resp.status_code == 200,
@@ -1194,6 +1194,17 @@ class JarvisNOCBridge:
             resp = self._post("/api/knowledge/obsidian/sync", {})
             resp.summary = "Sinkronisasi Obsidian SOP Vault telah dipicu."
             resp.action_taken = "SYNC_OBSIDIAN_VAULT"
+            resp.execution_status = "SUCCESS" if resp.success else "FAILED"
+            return resp
+
+        elif action_code in ("REINDEX_KNOWLEDGE_GRAPH", "SYNC_KNOWLEDGE_GRAPH"):
+            resp = self._post("/api/knowledge_graph/discovery", {})
+            resp.summary = (
+                "Sinkronisasi dan discovery topologi Knowledge Graph berhasil dijalankan."
+                if resp.success else
+                f"Gagal menjalankan discovery Knowledge Graph: {resp.error or 'Endpoint tidak merespons'}."
+            )
+            resp.action_taken = action_code
             resp.execution_status = "SUCCESS" if resp.success else "FAILED"
             return resp
 

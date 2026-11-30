@@ -57,14 +57,6 @@ const SidebarManager = {
         parentGroup.classList.add("open");
       }
     }
-
-    // Toggle RBAC sub-menu display
-    const rbacSub = document.getElementById("rbac-submenu");
-    if (rbacSub) {
-      const rbacNavItem = document.querySelector('.nav-item[data-panel="rbac"]');
-      const isRbacActive = rbacNavItem && rbacNavItem.classList.contains('active');
-      rbacSub.style.display = isRbacActive ? "block" : "none";
-    }
   },
 
   propagateBadges() {

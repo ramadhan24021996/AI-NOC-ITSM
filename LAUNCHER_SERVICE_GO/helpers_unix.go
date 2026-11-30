@@ -122,44 +122,61 @@ func runDetection() DetectionResult {
 	return res
 }
 
-// Subprocess Launch Logic on non-Windows
+// Subprocess Launch Logic on non-Windows (validates remote IDs/hosts/ports/paths; ignores caller ExePath)
 func handleLaunch(payload LaunchPayload) error {
 	var cmd *exec.Cmd
 
 	switch strings.ToLower(payload.Tool) {
 	case "rustdesk":
+		remoteID, err := validateRemoteID(payload.ID)
+		if err != nil {
+			return err
+		}
 		exe := "/usr/bin/rustdesk"
 		if !fileExists(exe) {
 			return fmt.Errorf("rustdesk not installed")
 		}
-		args := []string{"--connect", payload.ID}
-		cmd = exec.Command(exe, args...)
+		cmd = exec.Command(exe, "--connect", remoteID)
 
 	case "anydesk":
+		remoteID, err := validateRemoteID(payload.ID)
+		if err != nil {
+			return err
+		}
 		exe := "/usr/bin/anydesk"
 		if !fileExists(exe) {
 			return fmt.Errorf("anydesk not installed")
 		}
-		args := []string{payload.ID}
-		cmd = exec.Command(exe, args...)
+		cmd = exec.Command(exe, remoteID)
 
 	case "vnc":
+		host, err := validateRemoteHost(payload.Host)
+		if err != nil {
+			return err
+		}
+		if err := validateRemotePort(payload.Port); err != nil {
+			return err
+		}
 		exe := "/usr/bin/vncviewer"
 		if !fileExists(exe) {
 			return fmt.Errorf("vncviewer not installed")
 		}
-		connStr := payload.Host
+		connStr := host
 		if payload.Port != 0 {
-			connStr = fmt.Sprintf("%s:%d", payload.Host, payload.Port)
+			connStr = fmt.Sprintf("%s:%d", host, payload.Port)
 		}
 		cmd = exec.Command(exe, connStr)
 
 	case "rdp":
+		host, err := validateRemoteHost(payload.Host)
+		if err != nil {
+			return err
+		}
 		exe := "/usr/bin/remmina"
 		if fileExists(exe) {
-			cmd = exec.Command(exe, "-c", fmt.Sprintf("rdp://%s", payload.Host))
+			cmd = exec.Command(exe, "-c", fmt.Sprintf("rdp://%s", host))
 		} else if fileExists("/usr/bin/xfreerdp") {
-			cmd = exec.Command("/usr/bin/xfreerdp", "/v:"+payload.Host)
+			cmd = exec.Command("/usr/bin/xfreerdp", "/v:"+host)
 		} else {
 			return fmt.Errorf("rdp client not installed")
 		}
@@ -169,11 +186,11 @@ func handleLaunch(payload LaunchPayload) error {
 		cmd = exec.Command("xdg-open", ".")
 
 	case "logs":
-		path := payload.Path
-		if path == "" {
-			path = "debug.log"
+		safePath, err := validateLogPath(payload.Path)
+		if err != nil {
+			return err
 		}
-		cmd = exec.Command("xdg-open", path)
+		cmd = exec.Command("xdg-open", safePath)
 
 	default:
 		return fmt.Errorf("unsupported remote tool on Linux: %s", payload.Tool)

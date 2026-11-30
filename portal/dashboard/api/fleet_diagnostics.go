@@ -1297,8 +1297,13 @@ func (h *Handler) GetNatsSubjects(c *gin.Context) {
 	if h.natsConn != nil && h.natsConn.IsConnected() {
 		natsStatus = "CONNECTED"
 		serverURL = h.natsConn.ConnectedUrl()
+		if idx := strings.Index(serverURL, "://"); idx != -1 {
+			if atIdx := strings.LastIndex(serverURL[idx+3:], "@"); atIdx != -1 {
+				serverURL = serverURL[:idx+3] + serverURL[idx+3+atIdx+1:]
+			}
+		}
 		start := time.Now()
-		if err := h.natsConn.Publish("ping", []byte("ping")); err == nil {
+		if err := h.natsConn.FlushTimeout(500 * time.Millisecond); err == nil {
 			rttMs = float64(time.Since(start).Microseconds()) / 1000.0
 		}
 	} else {
@@ -1328,8 +1333,13 @@ func (h *Handler) GetNatsSubjects(c *gin.Context) {
 				h.natsConn = conn
 				natsStatus = "CONNECTED"
 				serverURL = conn.ConnectedUrl()
+				if idx := strings.Index(serverURL, "://"); idx != -1 {
+					if atIdx := strings.LastIndex(serverURL[idx+3:], "@"); atIdx != -1 {
+						serverURL = serverURL[:idx+3] + serverURL[idx+3+atIdx+1:]
+					}
+				}
 				start := time.Now()
-				if err := conn.Publish("ping", []byte("ping")); err == nil {
+				if err := conn.FlushTimeout(500 * time.Millisecond); err == nil {
 					rttMs = float64(time.Since(start).Microseconds()) / 1000.0
 				}
 				break

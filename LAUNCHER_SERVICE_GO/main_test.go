@@ -75,3 +75,27 @@ func TestRouterHealth(t *testing.T) {
 		t.Errorf("Expected status 'healthy', got '%v'", resp["status"])
 	}
 }
+
+func TestLauncherValidationBlocksInjectionAndTraversal(t *testing.T) {
+	if _, err := validateRemoteID("--eval=bad"); err == nil {
+		t.Errorf("expected flag injection remote ID to be rejected")
+	}
+	if _, err := validateRemoteID("123456789"); err != nil {
+		t.Errorf("expected valid remote ID to pass: %v", err)
+	}
+	if _, err := validateRemoteHost("10.0.0.5"); err != nil {
+		t.Errorf("expected valid IP host to pass: %v", err)
+	}
+	if _, err := validateRemoteHost("-evil /shell"); err == nil {
+		t.Errorf("expected malicious host to be rejected")
+	}
+	if _, err := validateLogPath("../../etc/passwd"); err == nil {
+		t.Errorf("expected traversal log path to be rejected")
+	}
+	if _, err := validateLogPath("C:\\Windows\\System32\\calc.exe"); err == nil {
+		t.Errorf("expected non-log extension / traversal path to be rejected")
+	}
+	if clean, err := validateLogPath("debug.log"); err != nil || clean != "debug.log" {
+		t.Errorf("expected debug.log to pass, got %q err=%v", clean, err)
+	}
+}

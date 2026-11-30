@@ -76,18 +76,30 @@ class ObsidianVaultParser:
         return result
 
     @classmethod
-    def parse_file(cls, file_path: str) -> Optional[Dict[str, Any]]:
+    def parse_file(cls, file_path: str, vault_root: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
         Parses a single Obsidian Markdown file safely.
-        Returns a structured dictionary or None if reading fails.
+        P2-1 Hardening: Rejects symlinks and enforces vault_root containment via resolve().is_relative_to().
         """
         path = Path(file_path)
-        if not path.is_file() or not path.name.endswith(".md"):
+        if path.is_symlink():
+            logger.warning("[ObsidianVaultParser SECURITY] Rejected symlink file: %s", file_path)
+            return None
+        try:
+            resolved = path.resolve(strict=True)
+        except Exception:
+            return None
+        if vault_root is not None:
+            root_resolved = Path(vault_root).resolve()
+            if not resolved.is_relative_to(root_resolved):
+                logger.warning("[ObsidianVaultParser SECURITY] Rejected path traversal outside vault root: %s", file_path)
+                return None
+        if not resolved.is_file() or not resolved.name.endswith(".md"):
             logger.debug("Skipping non-markdown file: %s", file_path)
             return None
 
         try:
-            with open(path, "r", encoding="utf-8-sig", errors="replace") as f:
+            with open(resolved, "r", encoding="utf-8-sig", errors="replace") as f:
                 content = f.read()
         except Exception as e:
             logger.error("Failed to read file '%s': %s", file_path, e)

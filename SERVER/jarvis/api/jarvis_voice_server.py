@@ -23,14 +23,16 @@ Design Decisions:
   - Graceful degradation: if NOCBridge unreachable, returns LLM-only response
   - Runs on port 8089 (configurable via JARVIS_VOICE_API_PORT env var)
 """
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import os
 import sys
-import time
-import base64
-import traceback
 import threading
+import time
+import traceback
 from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Optional, Dict, Any, Tuple
 
@@ -182,17 +184,101 @@ class JarvisVoiceHTTPHandler(BaseHTTPRequestHandler):
         self._cors_headers()
         self.end_headers()
 
+    @staticmethod
+    def _decode_verified_hs256_jwt(token: str) -> Optional[Dict[str, Any]]:
+        """Verify HS256 JWT using JWT_SECRET or JWT_SECRET_KEY (constant-time signature + expiry check)."""
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        header_b64, payload_b64, sig_b64 = parts
+
+        def _b64url_decode(s: str) -> bytes:
+            pad = "=" * ((4 - len(s) % 4) % 4)
+            return base64.urlsafe_b64decode((s + pad).encode("ascii"))
+
+        secrets = [
+            s.encode("utf-8")
+            for env_name in ("JWT_SECRET", "JWT_SECRET_KEY")
+            if (s := os.getenv(env_name, "").strip())
+        ]
+        if not secrets:
+            return None
+        try:
+            header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+            if header.get("alg") != "HS256":
+                return None
+            claims = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+            provided_sig = _b64url_decode(sig_b64)
+        except Exception:
+            return None
+
+        signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+        sig_valid = any(
+            hmac.compare_digest(hmac.new(sec, signing_input, hashlib.sha256).digest(), provided_sig)
+            for sec in secrets
+        )
+        if not sig_valid:
+            return None
+        exp = claims.get("exp")
+        if exp is None or isinstance(exp, bool):
+            return None
+        try:
+            now = time.time()
+            if float(exp) < now:
+                return None
+            nbf = claims.get("nbf")
+            if nbf is not None:
+                if isinstance(nbf, bool) or float(nbf) > now + 30:
+                    return None
+        except (TypeError, ValueError):
+            return None
+        return claims
+
     def _verify_auth(self) -> bool:
-        """[WS-1 / T-07] Verify Authorization header or internal proxy token."""
+        """[WS-1 / T-07] Cryptographically verify Bearer token (internal proxy token or HS256 JWT; fail-closed)."""
+        self._auth_trusted_proxy = False
+        self._verified_claims = None
         path = self.path.split("?")[0]
         if path in ("/jarvis/health", "/jarvis/voice/health", "/health"):
             return True
-        auth_header = self.headers.get("Authorization", "")
-        if not auth_header:
-            logger.warning(f"[JarvisVoiceServer] Unauthorized request to {path} (missing Authorization header)")
-            self._send_json(401, {"error": "Unauthorized", "message": "Authorization header required"})
+
+        auth_header = (self.headers.get("Authorization") or "").strip()
+        if not auth_header.startswith("Bearer "):
+            logger.warning(f"[JarvisVoiceServer] Unauthorized request to {path} (missing Bearer Authorization)")
+            self._send_json(401, {"error": "Unauthorized", "message": "Valid Bearer Authorization header required"})
             return False
-        return True
+        token = auth_header[len("Bearer "):].strip()
+        if not token:
+            self._send_json(401, {"error": "Unauthorized", "message": "Empty Bearer token"})
+            return False
+
+        internal_tokens = [
+            t for env_name in ("JARVIS_INTERNAL_TOKEN", "OSI_SECURITY_KEY")
+            if (t := os.getenv(env_name, "").strip())
+        ]
+        jwt_secrets = [
+            s for env_name in ("JWT_SECRET", "JWT_SECRET_KEY")
+            if (s := os.getenv(env_name, "").strip())
+        ]
+        if not internal_tokens and not jwt_secrets:
+            logger.error("[JarvisVoiceServer] SECURITY FATAL: no JARVIS_INTERNAL_TOKEN, OSI_SECURITY_KEY, or JWT_SECRET configured")
+            self._send_json(401, {"error": "Unauthorized", "message": "Voice authentication secret is not configured"})
+            return False
+
+        if any(hmac.compare_digest(token, itok) for itok in internal_tokens):
+            self._auth_trusted_proxy = True
+            return True
+
+        claims = self._decode_verified_hs256_jwt(token)
+        if claims is not None:
+            self._verified_claims = claims
+            if claims.get("sub") == "go-portal-proxy" and claims.get("iss") == "osi-go-portal":
+                self._auth_trusted_proxy = True
+            return True
+
+        logger.warning(f"[JarvisVoiceServer] Rejected invalid Bearer token on {path}")
+        self._send_json(401, {"error": "Unauthorized", "message": "Invalid or expired Bearer token"})
+        return False
 
     def do_GET(self):
         """GET endpoint router."""
@@ -541,14 +627,33 @@ class JarvisVoiceHTTPHandler(BaseHTTPRequestHandler):
         except Exception:
             return 0x8, b""
 
+    def _resolve_operator_identity(self) -> Tuple[str, str]:
+        """Derive operator identity and role strictly from verified JWT claims or trusted proxy headers."""
+        claims = getattr(self, "_verified_claims", None)
+        if isinstance(claims, dict):
+            user = str(claims.get("user_id") or claims.get("sub") or "jwt_operator").strip()
+            role = str(claims.get("role") or "viewer").strip()
+            if getattr(self, "_auth_trusted_proxy", False):
+                hdr_user = (self.headers.get("X-Operator-User") or "").strip()
+                hdr_role = (self.headers.get("X-Operator-Role") or "").strip()
+                if hdr_user:
+                    user = hdr_user
+                if hdr_role:
+                    role = hdr_role
+            return user, role
+        if getattr(self, "_auth_trusted_proxy", False):
+            hdr_user = (self.headers.get("X-Operator-User") or "voice_user").strip()
+            hdr_role = (self.headers.get("X-Operator-Role") or "viewer").strip()
+            return hdr_user, hdr_role
+        return "anonymous_viewer", "viewer"
+
     def _handle_voice_duplex_ws(self):
         """Full-Duplex Voice WebSocket Handler (/jarvis/voice/duplex)."""
         if not self._handle_ws_handshake():
             return
 
         from SERVER.jarvis.voice.duplex_session import JarvisVoiceDuplexSession
-        op_user = (self.headers.get("X-Operator-User") or "ws_operator").strip()
-        op_role = (self.headers.get("X-Operator-Role") or "operator").strip()
+        op_user, op_role = self._resolve_operator_identity()
         session = JarvisVoiceDuplexSession(
             session_id=f"ws_session_{int(time.time())}",
             operator_user=op_user,
@@ -836,17 +941,8 @@ class JarvisVoiceHTTPHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": f"DTO build error: {e}", "session_id": session_id})
             return
 
-        # Extract authenticated operator identity & RBAC role forwarded by Go Portal [WS-J1 / WS-J4]
-        operator_user = (
-            self.headers.get("X-Operator-User", "").strip()
-            or payload.get("operator_id", "").strip()
-            or "voice_user"
-        )
-        operator_role = (
-            self.headers.get("X-Operator-Role", "").strip()
-            or payload.get("operator_role", "").strip()
-            or "noc_operator"
-        )
+        # Derive operator identity & role solely from verified JWT claims / trusted internal proxy [WS-J1 / WS-J4]
+        operator_user, operator_role = self._resolve_operator_identity()
 
         # Process through full JARVIS pipeline
         try:

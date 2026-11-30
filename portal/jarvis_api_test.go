@@ -160,3 +160,21 @@ func TestTriggerJarvisProactiveAnnounce(t *testing.T) {
 	// Allow non-blocking goroutine time to complete
 	time.Sleep(100 * time.Millisecond)
 }
+
+func TestGetJarvisInternalBearerToken_NeverExposesRawJWTSecret(t *testing.T) {
+	t.Setenv("JARVIS_INTERNAL_TOKEN", "")
+	t.Setenv("OSI_SECURITY_KEY", "")
+	t.Setenv("JWT_SECRET", "super-secret-jwt-key-do-not-leak")
+	t.Setenv("JWT_SECRET_KEY", "")
+
+	tok := getJarvisInternalBearerToken()
+	if tok == "" {
+		t.Fatalf("expected ephemeral service JWT when JWT_SECRET is set")
+	}
+	if tok == "super-secret-jwt-key-do-not-leak" {
+		t.Fatalf("SECURITY REGRESSION: raw JWT_SECRET exposed directly as Bearer header")
+	}
+	if strings.Count(tok, ".") != 2 {
+		t.Errorf("expected JWT (3 dot-separated parts), got %q", tok)
+	}
+}

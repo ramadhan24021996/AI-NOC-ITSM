@@ -226,66 +226,75 @@ func runDetection() DetectionResult {
 	return res
 }
 
-// Subprocess Launch Logic
+// Subprocess Launch Logic (ignores caller-supplied ExePath; enforces argument validation)
 func handleLaunch(payload LaunchPayload) error {
 	var cmd *exec.Cmd
 
 	switch strings.ToLower(payload.Tool) {
 	case "rustdesk":
-		exe := payload.ExePath
-		if exe == "" {
-			detectionMutex.RLock()
-			d := lastDetectionResult
-			detectionMutex.RUnlock()
-			if d.RustDesk.Installed {
-				exe = d.RustDesk.ExePath
-			} else {
-				return fmt.Errorf("RustDesk executable not found on host")
-			}
+		remoteID, err := validateRemoteID(payload.ID)
+		if err != nil {
+			return err
 		}
-		args := []string{"--connect", payload.ID}
+		var exe string
+		detectionMutex.RLock()
+		d := lastDetectionResult
+		detectionMutex.RUnlock()
+		if d.RustDesk.Installed && d.RustDesk.ExePath != "" {
+			exe = d.RustDesk.ExePath
+		} else {
+			return fmt.Errorf("RustDesk executable not found on host")
+		}
+		args := []string{"--connect", remoteID}
 		if payload.Password != "" {
 			args = append(args, "--password", payload.Password)
 		}
 		cmd = exec.Command(exe, args...)
 
 	case "anydesk":
-		exe := payload.ExePath
-		if exe == "" {
-			detectionMutex.RLock()
-			d := lastDetectionResult
-			detectionMutex.RUnlock()
-			if d.AnyDesk.Installed {
-				exe = d.AnyDesk.ExePath
-			} else {
-				return fmt.Errorf("AnyDesk executable not found on host")
-			}
+		remoteID, err := validateRemoteID(payload.ID)
+		if err != nil {
+			return err
 		}
-		args := []string{payload.ID, "--with-password"}
+		var exe string
+		detectionMutex.RLock()
+		d := lastDetectionResult
+		detectionMutex.RUnlock()
+		if d.AnyDesk.Installed && d.AnyDesk.ExePath != "" {
+			exe = d.AnyDesk.ExePath
+		} else {
+			return fmt.Errorf("AnyDesk executable not found on host")
+		}
+		args := []string{remoteID, "--with-password"}
 		cmd = exec.Command(exe, args...)
 		if payload.Password != "" {
 			cmd.Env = append(os.Environ(), "ADY_PASSWORD="+payload.Password)
 		}
 
 	case "vnc":
-		exe := payload.ExePath
-		if exe == "" {
-			detectionMutex.RLock()
-			d := lastDetectionResult
-			detectionMutex.RUnlock()
-			for _, details := range d.VNC {
-				if details.Installed {
-					exe = details.ExePath
-					break
-				}
-			}
-			if exe == "" {
-				return fmt.Errorf("VNC Viewer executable not found on host")
+		host, err := validateRemoteHost(payload.Host)
+		if err != nil {
+			return err
+		}
+		if err := validateRemotePort(payload.Port); err != nil {
+			return err
+		}
+		var exe string
+		detectionMutex.RLock()
+		d := lastDetectionResult
+		detectionMutex.RUnlock()
+		for _, details := range d.VNC {
+			if details.Installed && details.ExePath != "" {
+				exe = details.ExePath
+				break
 			}
 		}
-		connStr := payload.Host
+		if exe == "" {
+			return fmt.Errorf("VNC Viewer executable not found on host")
+		}
+		connStr := host
 		if payload.Port != 0 {
-			connStr = fmt.Sprintf("%s:%d", payload.Host, payload.Port)
+			connStr = fmt.Sprintf("%s:%d", host, payload.Port)
 		}
 		args := []string{connStr}
 		if payload.Password != "" {
@@ -294,35 +303,30 @@ func handleLaunch(payload LaunchPayload) error {
 		cmd = exec.Command(exe, args...)
 
 	case "rdp":
-		exe := payload.ExePath
-		if exe == "" {
-			exe = `C:\Windows\System32\mstsc.exe`
+		host, err := validateRemoteHost(payload.Host)
+		if err != nil {
+			return err
 		}
-		if payload.Host == "" {
-			return fmt.Errorf("missing Host parameter for RDP")
-		}
-		args := []string{fmt.Sprintf("/v:%s", payload.Host)}
+		exe := `C:\Windows\System32\mstsc.exe`
+		args := []string{fmt.Sprintf("/v:%s", host)}
 		cmd = exec.Command(exe, args...)
 
 	case "explorer":
-		path := payload.Path
-		if path == "" {
-			path = "."
-		}
-		absPath, err := filepath.Abs(path)
+		// Open current launcher workspace directory safely without caller-controlled paths
+		absPath, err := filepath.Abs(".")
 		if err != nil {
-			absPath = path
+			absPath = "."
 		}
 		cmd = exec.Command("explorer.exe", absPath)
 
 	case "logs":
-		path := payload.Path
-		if path == "" {
-			path = "debug.log"
-		}
-		absPath, err := filepath.Abs(path)
+		safePath, err := validateLogPath(payload.Path)
 		if err != nil {
-			absPath = path
+			return err
+		}
+		absPath, err := filepath.Abs(safePath)
+		if err != nil {
+			return err
 		}
 		cmd = exec.Command("notepad.exe", absPath)
 

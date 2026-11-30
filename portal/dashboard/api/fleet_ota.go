@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go_incident_analysis/portal/pkg/otacrypto"
 )
 
 // GetUpdateManifest serves the update manifest for fleet agents.
@@ -84,6 +85,9 @@ func (h *Handler) DownloadOTABinary(c *gin.Context) {
 
 // TriggerOTAUpdate handles OTA update requests for a specified client device.
 func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config", "remote_access") {
+		return
+	}
 	var req struct {
 		DeviceName string `json:"device_name"`
 		PCName     string `json:"pc_name"`
@@ -161,6 +165,21 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 	_ = foundPath
 	hash := sha256.Sum256(fileBytes)
 	hashHex := hex.EncodeToString(hash[:])
+	otaVersion := "v2.1.1-Go"
+
+	privKey, keyErr := otacrypto.LoadPrivateKeyFromEnv()
+	if keyErr != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"status":  "error",
+			"message": "OTA signing key not configured (OTA_SIGNING_PRIVATE_KEY / OTA_SIGNING_PRIVATE_KEY_FILE); refusing unsigned OTA dispatch",
+		})
+		return
+	}
+	sigB64, sigErr := otacrypto.SignDigest(privKey, hashHex, otaVersion)
+	if sigErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "Failed signing OTA binary digest"})
+		return
+	}
 
 	// Host for download URL
 	host := os.Getenv("SERVER_IP")
@@ -171,7 +190,7 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 		host = "10.20.0.154"
 	}
 	scheme := "http"
-	if c.Request.TLS != nil {
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") || strings.EqualFold(os.Getenv("OTA_FORCE_HTTPS"), "true") {
 		scheme = "https"
 	}
 	downloadURL := fmt.Sprintf("%s://%s/api/fleet/ota/download?platform=%s", scheme, host, platform)
@@ -189,7 +208,8 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 	payload := map[string]interface{}{
 		"download_url": downloadURL,
 		"sha256":       hashHex,
-		"version":      "v2.1.1-Go",
+		"version":      otaVersion,
+		"signature":    sigB64,
 	}
 
 	// Send command to agent if online
@@ -199,14 +219,14 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 		socketErr := sendSocketCommand(deviceIP, "UPDATE_AGENT", payload)
 		if socketErr == nil {
 			otaStatus = "SUCCESS"
-			statusMsg = fmt.Sprintf("OTA Update v2.1.1-Go (SHA256: %s...) berhasil dikirim langsung ke %s (%s:10000). Agen sedang melakukan update.", hashHex[:8], deviceName, deviceIP)
+			statusMsg = fmt.Sprintf("OTA Update %s (SHA256: %s..., ECDSA signed) berhasil dikirim langsung ke %s (%s:10000). Agen sedang melakukan update.", otaVersion, hashHex[:8], deviceName, deviceIP)
 		} else {
 			otaStatus = "QUEUED"
-			statusMsg = fmt.Sprintf("Payload OTA v2.1.1-Go telah disiapkan untuk %s (%s). Menunggu sinyal socket agen: %v.", deviceName, deviceIP, socketErr)
+			statusMsg = fmt.Sprintf("Payload OTA %s telah ditandatangani untuk %s (%s). Menunggu sinyal socket agen: %v.", otaVersion, deviceName, deviceIP, socketErr)
 		}
 	} else {
 		otaStatus = "QUEUED"
-		statusMsg = fmt.Sprintf("Payload OTA v2.1.1-Go disiapkan untuk %s. Menunggu perangkat online.", deviceName)
+		statusMsg = fmt.Sprintf("Payload OTA %s disiapkan dan ditandatangani untuk %s. Menunggu perangkat online.", otaVersion, deviceName)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -216,7 +236,8 @@ func (h *Handler) TriggerOTAUpdate(c *gin.Context) {
 		"platform":     platform,
 		"download_url": downloadURL,
 		"sha256":       hashHex,
-		"version":      "v2.1.1-Go",
+		"signature":    sigB64,
+		"version":      otaVersion,
 		"message":      statusMsg,
 	})
 }

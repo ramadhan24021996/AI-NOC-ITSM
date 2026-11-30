@@ -297,7 +297,7 @@ func (h *Handler) StartTelemetryRetentionJob() {
 
 // PurgeTelemetryOlderThan purges telemetry_logs, cache, and temp entries older than specified days.
 func (h *Handler) PurgeTelemetryOlderThan(days int) int64 {
-	if h.db == nil {
+	if h.db == nil || h.db.Config == nil {
 		return 0
 	}
 
@@ -336,6 +336,9 @@ func (h *Handler) PurgeTelemetryOlderThan(days int) int64 {
 
 // CleanupTelemetryData handles manual HTTP request to purge old telemetry & vacuum DB.
 func (h *Handler) CleanupTelemetryData(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	var req struct {
 		Days int `json:"days"`
 	}

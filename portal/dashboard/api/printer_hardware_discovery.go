@@ -321,8 +321,45 @@ func EvaluatePrinterStateMachine(usbDevs []USBDeviceInfo, nodes []KernelPrinterN
 	return sm
 }
 
+var (
+	validLPNodeRegex    = regexp.MustCompile(`^/dev/(usb/)?lp[0-9]{1,3}$`)
+	validCUPSQueueRegex = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+func validatePrinterDiagnosticTarget(targetType, endpoint string) error {
+	endpoint = strings.TrimSpace(endpoint)
+	switch targetType {
+	case "NETWORK_SOCKET":
+		host, portStr, err := net.SplitHostPort(endpoint)
+		if err != nil || host == "" || portStr == "" {
+			return fmt.Errorf("invalid NETWORK_SOCKET endpoint; expected host:port")
+		}
+		if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
+			return fmt.Errorf("disallowed internal or loopback address for printer socket")
+		}
+		var port int
+		if _, err := fmt.Sscanf(portStr, "%d", &port); err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("invalid printer TCP port")
+		}
+		return nil
+	case "CUPS_QUEUE":
+		if !validCUPSQueueRegex.MatchString(endpoint) || strings.HasPrefix(endpoint, "-") {
+			return fmt.Errorf("invalid CUPS queue name")
+		}
+		return nil
+	default:
+		if !validLPNodeRegex.MatchString(endpoint) {
+			return fmt.Errorf("invalid device node path; must match /dev/lpN or /dev/usb/lpN")
+		}
+		return nil
+	}
+}
+
 // GetPrinterHardwareDiscovery handles GET /api/fleet/admin/printers/hardware_discovery
 func (h *Handler) GetPrinterHardwareDiscovery(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "remote_access", "access_config") {
+		return
+	}
 	usbDevs := DiscoverUSBDevices()
 	nodes := DiscoverKernelPrinterNodes()
 	queues, defPrinter, cupsAvail := DiscoverCUPSPrinterQueues()
@@ -356,6 +393,9 @@ func (h *Handler) GetPrinterHardwareDiscovery(c *gin.Context) {
 
 // RunPrinterHardwareDiagnosticTest handles POST /api/fleet/admin/printers/hardware_diagnostic_test
 func (h *Handler) RunPrinterHardwareDiagnosticTest(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "remote_access", "access_config") {
+		return
+	}
 	var req struct {
 		TargetType string `json:"target_type"` // "DEVICE_NODE", "NETWORK_SOCKET", "CUPS_QUEUE"
 		Endpoint   string `json:"endpoint"`    // e.g. "/dev/usb/lp0", "192.168.1.200:9100", "POS-58"
@@ -365,9 +405,18 @@ func (h *Handler) RunPrinterHardwareDiagnosticTest(c *gin.Context) {
 		req.TargetType = "DEVICE_NODE"
 		req.Endpoint = "/dev/usb/lp0"
 	}
-
+	if req.TargetType == "" {
+		req.TargetType = "DEVICE_NODE"
+	}
 	if req.Endpoint == "" {
 		req.Endpoint = "/dev/usb/lp0"
+	}
+	if vErr := validatePrinterDiagnosticTarget(req.TargetType, req.Endpoint); vErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":        "FAIL",
+			"error_message": vErr.Error(),
+		})
+		return
 	}
 
 	// Generate authentic ESC/POS byte sequence

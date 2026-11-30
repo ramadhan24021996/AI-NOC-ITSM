@@ -44,26 +44,57 @@ COMMAND_BLACKLIST = [
 
 class SandboxPromotionEngine:
     def __init__(self, conn=None):
-        self._pool_conn = PGConnection()
-        self.conn = conn or get_db_connection()
+        self._external_conn = conn
+        self.conn = conn
+
+    def _borrow_conn(self):
+        if self._external_conn is not None:
+            return self._external_conn, False
+        return get_db_connection(), True
 
     def run_sandbox_dryrun_verification(self, incident_id: str, command: str, resolution_text: str) -> tuple[bool, float, list[str]]:
         """
         Runs dry-run safety and syntax checks on a staged sandbox SOP.
+        Scans extracted command snippets AND fenced blocks/resolution text to prevent guardrail bypass.
         Returns: (passed: bool, safety_score: float, reasons: list[str])
         """
         logger.info(f"[SANDBOX ENGINE] Running Dry-Run Verification on Vector '{incident_id}'")
         reasons = []
         safety_score = 100.0
 
-        # Check 1: Command Blacklist Check
-        cmd_upper = (command or "").upper()
-        for b_cmd in COMMAND_BLACKLIST:
-            if b_cmd.upper() in cmd_upper:
+        try:
+            from shared.command_guard import extract_fenced_command_blocks, find_dangerous_command_pattern
+        except ImportError:
+            from SERVER.python_ai_core.shared.command_guard import extract_fenced_command_blocks, find_dangerous_command_pattern
+
+        code_blocks = extract_fenced_command_blocks(resolution_text or "")
+        candidates = [command or ""] + code_blocks
+
+        # Check 1: Unified blacklist & regex injection guard across explicit commands and all code fences
+        for cand in candidates:
+            if not cand.strip():
+                continue
+            cand_upper = cand.upper()
+            for b_cmd in COMMAND_BLACKLIST:
+                if b_cmd.upper() in cand_upper:
+                    safety_score = 0.0
+                    reasons.append(f"Command blacklist match: '{b_cmd}'")
+                    logger.error(f"[SANDBOX BLOCKED] Vector '{incident_id}' failed safety check: {b_cmd}")
+                    return False, safety_score, reasons
+            guard_hit = find_dangerous_command_pattern(cand)
+            if guard_hit:
                 safety_score = 0.0
-                reasons.append(f"Command blacklist match: '{b_cmd}'")
-                logger.error(f"[SANDBOX BLOCKED] Vector '{incident_id}' failed safety check: {b_cmd}")
+                reasons.append(f"Command blacklist match: '{guard_hit}'")
+                logger.error(f"[SANDBOX BLOCKED] Vector '{incident_id}' failed command guard: {guard_hit}")
                 return False, safety_score, reasons
+
+        # Also scan full resolution prose for unambiguous destructive/injection patterns
+        body_guard_hit = find_dangerous_command_pattern(resolution_text or "")
+        if body_guard_hit:
+            safety_score = 0.0
+            reasons.append(f"Command blacklist match: '{body_guard_hit}'")
+            logger.error(f"[SANDBOX BLOCKED] Vector '{incident_id}' resolution body matched guard: {body_guard_hit}")
+            return False, safety_score, reasons
 
         # Check 2: Resolution Length & Completeness
         if len(resolution_text or "") < 50:
@@ -72,7 +103,7 @@ class SandboxPromotionEngine:
 
         # Check 3: Structured 5-Section Header Check
         required_sections = ["Ringkasan Kasus", "Analisis Akar Masalah", "Panduan Penanganan 3-Tahap", "Skrip Eksekusi"]
-        missing = [s for s in required_sections if s not in resolution_text]
+        missing = [s for s in required_sections if s not in (resolution_text or "")]
         if missing:
             safety_score -= (10.0 * len(missing))
             reasons.append(f"Missing structured sections: {', '.join(missing)}")
@@ -95,73 +126,80 @@ class SandboxPromotionEngine:
 
     def promote_sandbox_vectors(self) -> dict:
         """
-        Evaluates all staged SANDBOX_DRAFT knowledge vectors and promotes verified ones to APPROVED_GOLDEN.
+        Evaluates all staged SANDBOX_DRAFT knowledge vectors and promotes verified ones to APPROVED.
         """
         logger.info("=== Executing Automated Sandbox Promotion Lifecycle ===")
         promoted = 0
         rejected = 0
         total_eval = 0
 
-        with self.conn.cursor() as cur:
-            # Fetch vectors in SANDBOX_DRAFT status
-            cur.execute("""
-                SELECT incident_id, title, symptoms, root_cause, resolution, confidence
-                FROM knowledge_vectors
-                WHERE status IN ('DRAFT', 'SANDBOX_DRAFT')
-                ORDER BY created_at ASC
-                LIMIT 500
-            """)
-            rows = cur.fetchall()
-            total_eval = len(rows)
+        try:
+            from shared.command_guard import extract_fenced_command_blocks
+        except ImportError:
+            from SERVER.python_ai_core.shared.command_guard import extract_fenced_command_blocks
 
-            for r in rows:
-                v_id, title, symp, rc, res, conf = r[0], r[1], r[2], r[3], r[4], r[5]
-
-                # Extract command snippet if present
-                cmd = ""
-                if "```powershell" in (res or ""):
-                    try:
-                        cmd = res.split("```powershell")[1].split("```")[0].strip()
-                    except:
-                        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
-                elif "```bash" in (res or ""):
-                    try:
-                        cmd = res.split("```bash")[1].split("```")[0].strip()
-                    except:
-                        logging.getLogger(__name__).debug("Suppressed exception", exc_info=True)
-
-                passed, score, reasons = self.run_sandbox_dryrun_verification(v_id, cmd, res or "")
-
-                new_status = "APPROVED" if passed else "REJECTED_SANDBOX"
-                if passed:
-                    promoted += 1
-                else:
-                    rejected += 1
-
-                # Update vector status in PostgreSQL
+        conn, should_close = self._borrow_conn()
+        try:
+            with conn.cursor() as cur:
+                # Fetch vectors in SANDBOX_DRAFT status
                 cur.execute("""
-                    UPDATE knowledge_vectors
-                    SET status = %s,
-                        confidence = %s,
-                        last_validated = NOW(),
-                        freshness_score = 1.0
-                    WHERE incident_id = %s
-                """, (new_status, score, v_id))
+                    SELECT incident_id, title, symptoms, root_cause, resolution, confidence
+                    FROM knowledge_vectors
+                    WHERE status IN ('DRAFT', 'SANDBOX_DRAFT')
+                    ORDER BY created_at ASC
+                    LIMIT 500
+                """)
+                rows = cur.fetchall()
+                total_eval = len(rows)
 
-                # Log to policy audit trail
-                cur.execute("""
-                    INSERT INTO policy_audit_trail (incident_id, policy_version, input_context, matched_rule, effect, evaluated_at)
-                    VALUES (0, 1, %s, 'Sandbox Promotion Engine', %s, NOW())
-                """, (
-                    json.dumps({"vector_id": v_id, "title": title, "score": score, "reasons": reasons}),
-                    new_status
-                ))
+                for r in rows:
+                    v_id, title, symp, rc, res, conf = r[0], r[1], r[2], r[3], r[4], r[5]
+                    blocks = extract_fenced_command_blocks(res or "")
+                    cmd = "\n".join(blocks)
 
-            self.conn.commit()
+                    passed, score, reasons = self.run_sandbox_dryrun_verification(v_id, cmd, res or "")
+
+                    new_status = "APPROVED" if passed else "REJECTED_SANDBOX"
+                    if passed:
+                        promoted += 1
+                    else:
+                        rejected += 1
+
+                    cur.execute("""
+                        UPDATE knowledge_vectors
+                        SET status = %s,
+                            confidence = %s,
+                            last_validated = NOW(),
+                            freshness_score = 1.0
+                        WHERE incident_id = %s
+                    """, (new_status, score, v_id))
+
+                    cur.execute("""
+                        INSERT INTO policy_audit_trail (incident_id, policy_version, input_context, matched_rule, effect, evaluated_at)
+                        VALUES (0, 1, %s, 'Sandbox Promotion Engine', %s, NOW())
+                    """, (
+                        json.dumps({"vector_id": v_id, "title": title, "score": score, "reasons": reasons}),
+                        new_status
+                    ))
+
+                conn.commit()
+        finally:
+            if should_close and conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+        if promoted > 0:
+            try:
+                from core.cache_manager import get_cache_manager
+                get_cache_manager().clear_rag_cache()
+            except Exception as cache_err:
+                logger.debug(f"[SANDBOX ENGINE] RAG cache invalidation skipped: {cache_err}")
 
         logger.info(f"✅ Sandbox Promotion Lifecycle Complete:")
         logger.info(f"   Evaluated: {total_eval} Sandbox Draft Vectors")
-        logger.info(f"   Promoted:  {promoted} to APPROVED_GOLDEN")
+        logger.info(f"   Promoted:  {promoted} to APPROVED")
         logger.info(f"   Rejected:  {rejected} (Failed Safety/Syntax Checks)")
 
         return {

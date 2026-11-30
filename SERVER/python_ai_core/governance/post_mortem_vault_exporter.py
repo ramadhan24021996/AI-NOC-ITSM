@@ -4,13 +4,28 @@ Formats incident resolution summaries into valid Obsidian Markdown documents (.m
 with YAML Frontmatter and bi-directional backlinks to SOPs and Infrastructure Topologies.
 """
 
+import json
 import os
+import re
 import logging
 import time
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
 logger = logging.getLogger("PostMortemVaultExporter")
+
+_SECRET_REDACT_RE = re.compile(
+    r"(?i)(password|passwd|secret|token|api[_-]?key|bearer)\s*[:=]\s*[^\s,;\"']+"
+)
+
+
+def _sanitize_yaml_scalar(value: Any) -> str:
+    clean = str(value or "").replace("\r", " ").replace("\n", " ").replace("---", "-")
+    return json.dumps(clean.strip())
+
+
+def _redact_sensitive_text(text: str) -> str:
+    return _SECRET_REDACT_RE.sub(r"\1=[REDACTED]", str(text or ""))
 
 
 class PostMortemVaultExporter:
@@ -39,37 +54,47 @@ class PostMortemVaultExporter:
         Formats and persists an incident post-mortem into Obsidian Vault.
         """
         date_str = time.strftime("%Y-%m-%d")
-        safe_inc_id = incident_id.replace("/", "_").replace("\\", "_")
+        safe_inc_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(incident_id or "INC_UNKNOWN")).lstrip(".")
+        if not safe_inc_id or ".." in safe_inc_id:
+            safe_inc_id = f"INC_{int(time.time())}"
         filename = f"{safe_inc_id}.md"
-        file_path = os.path.join(self.incidents_dir, filename)
+        target_path = Path(self.incidents_dir) / filename
+        incidents_root = Path(self.incidents_dir).resolve()
+        if target_path.is_symlink() or not target_path.resolve().is_relative_to(incidents_root):
+            return {"status": "ERROR", "incident_id": safe_inc_id, "error": "Unsafe export path rejected"}
+        file_path = str(target_path)
 
         tag_list = tags or ["incident", "postmortem", affected_service]
-        link_list = backlinks or []
+        link_list = list(backlinks or [])
         if bound_sop_id and bound_sop_id not in link_list:
             link_list.append(bound_sop_id)
 
-        # Build YAML Frontmatter
-        frontmatter = f"""---
-incident_id: {safe_inc_id}
-title: "{title}"
-severity: {severity}
-affected_service: {affected_service}
-date: {date_str}
-tags:
-"""
+        safe_title_md = _redact_sensitive_text(str(title or "")).replace("\r", " ").replace("\n", " ")
+        safe_root_cause = _redact_sensitive_text(str(root_cause or ""))
+
+        # Build injection-safe YAML Frontmatter (JSON-quoted scalars, newlines stripped)
+        frontmatter = (
+            "---\n"
+            f"incident_id: {_sanitize_yaml_scalar(safe_inc_id)}\n"
+            f"title: {_sanitize_yaml_scalar(safe_title_md)}\n"
+            f"severity: {_sanitize_yaml_scalar(severity)}\n"
+            f"affected_service: {_sanitize_yaml_scalar(affected_service)}\n"
+            f"date: {_sanitize_yaml_scalar(date_str)}\n"
+            "tags:\n"
+        )
         for t in tag_list:
-            frontmatter += f"  - {t}\n"
+            frontmatter += f"  - {_sanitize_yaml_scalar(t)}\n"
         frontmatter += "---\n\n"
 
         # Build Markdown Body with Backlinks
-        body = f"# Incident Report: {title}\n\n"
+        body = f"# Incident Report: {safe_title_md}\n\n"
         body += f"**Incident ID:** `{safe_inc_id}`  \n"
-        body += f"**Severity:** `{severity}`  \n"
-        body += f"**Affected Service:** `{affected_service}`  \n"
+        body += f"**Severity:** `{_redact_sensitive_text(str(severity))}`  \n"
+        body += f"**Affected Service:** `{_redact_sensitive_text(str(affected_service))}`  \n"
         body += f"**Date:** {date_str}  \n\n"
 
         body += "## Root Cause Analysis\n"
-        body += f"{root_cause}\n\n"
+        body += f"{safe_root_cause}\n\n"
 
         body += "## Remediation & Related SOPs\n"
         if bound_sop_id:

@@ -276,30 +276,40 @@ func (s *IncidentService) TriggerIncidentWorkflow(pcName string, severity string
 
 		timestamp := time.Now().Unix()
 
-		// Generate HMAC token for SHOW_NOTIFICATION
+		// Generate modern HMAC token bound to cmd:ts:paramsHash:execution_id
+		notifParams := map[string]interface{}{"title": notifTitle, "message": notifMsg, "severity": severity, "server_ip": getServerIP()}
+		notifExecID := uuid.NewString()
+		notifParamsBytes, _ := json.Marshal(notifParams)
+		notifParamsHash := sha256.Sum256(notifParamsBytes)
 		mac1 := hmac.New(sha256.New, securityKey)
-		mac1.Write(fmt.Appendf(nil, "SHOW_NOTIFICATION:%d", timestamp))
+		mac1.Write([]byte(fmt.Sprintf("SHOW_NOTIFICATION:%d:%s:%s", timestamp, hex.EncodeToString(notifParamsHash[:]), notifExecID)))
 		tokenNotif := hex.EncodeToString(mac1.Sum(nil))
 
 		notifPayload := map[string]interface{}{
-			"command":   "SHOW_NOTIFICATION",
-			"params":    map[string]interface{}{"title": notifTitle, "message": notifMsg, "severity": severity, "server_ip": getServerIP()},
-			"timestamp": timestamp,
-			"token":     tokenNotif,
+			"command":      "SHOW_NOTIFICATION",
+			"params":       notifParams,
+			"timestamp":    timestamp,
+			"execution_id": notifExecID,
+			"token":        tokenNotif,
 		}
 		sendBypassCommandToAgent(clientIP, notifPayload)
 		time.Sleep(1 * time.Second)
 
-		// Generate HMAC token for SHOW_CHAT
+		// Generate modern HMAC token for SHOW_CHAT
+		chatParams := map[string]interface{}{"server_ip": getServerIP()}
+		chatExecID := uuid.NewString()
+		chatParamsBytes, _ := json.Marshal(chatParams)
+		chatParamsHash := sha256.Sum256(chatParamsBytes)
 		mac2 := hmac.New(sha256.New, securityKey)
-		mac2.Write(fmt.Appendf(nil, "SHOW_CHAT:%d", timestamp))
+		mac2.Write([]byte(fmt.Sprintf("SHOW_CHAT:%d:%s:%s", timestamp, hex.EncodeToString(chatParamsHash[:]), chatExecID)))
 		tokenChat := hex.EncodeToString(mac2.Sum(nil))
 
 		chatPayload := map[string]interface{}{
-			"command":   "SHOW_CHAT",
-			"params":    map[string]interface{}{"server_ip": getServerIP()},
-			"timestamp": timestamp,
-			"token":     tokenChat,
+			"command":      "SHOW_CHAT",
+			"params":       chatParams,
+			"timestamp":    timestamp,
+			"execution_id": chatExecID,
+			"token":        tokenChat,
 		}
 		sendBypassCommandToAgent(clientIP, chatPayload)
 		fmt.Printf("[INCIDENT WORKFLOW] SHOW_NOTIFICATION + SHOW_CHAT pushed to %s (%s)\n", pcName, clientIP)

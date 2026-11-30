@@ -462,7 +462,8 @@ func InitializeSchema(db *gorm.DB) error {
 				evidence_data JSONB,
 				validation_status TEXT,
 				source_system TEXT,
-				evidence_hash TEXT
+				evidence_hash TEXT,
+				created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 			)
 		`},
 		{"ai_approval_logs", `
@@ -949,8 +950,8 @@ func InitializeSchema(db *gorm.DB) error {
 
 	// Seed default RBAC policies
 	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('superadmin', '{"all": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
-	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('admin', '{"all": true, "access_config": true, "remote_access": true, "access_governance": true, "restart_containers": true, "user_management": true, "monitoring": true, "incident": true, "approval": true, "dashboard": true, "ai": true, "report": true, "configuration": true, "view_audit": true, "server_health": true, "device_management": true, "rca": true, "live_logs": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
-	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('noc_engineering', '{"all": true, "access_config": true, "remote_access": true, "access_governance": true, "restart_containers": true, "user_management": true, "monitoring": true, "incident": true, "approval": true, "dashboard": true, "ai": true, "report": true, "configuration": true, "view_audit": true, "server_health": true, "device_management": true, "rca": true, "live_logs": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
+	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('admin', '{"all": true, "access_config": true, "remote_access": true, "access_governance": true, "restart_containers": true, "user_management": true, "monitoring": true, "incident": true, "approval": true, "dashboard": true, "ai": true, "report": true, "configuration": true, "view_audit": true, "view_evidence": true, "view_kgraph": true, "server_health": true, "device_management": true, "rca": true, "live_logs": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
+	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('noc_engineering', '{"all": true, "access_config": true, "remote_access": true, "access_governance": true, "restart_containers": true, "user_management": true, "monitoring": true, "incident": true, "approval": true, "dashboard": true, "ai": true, "report": true, "configuration": true, "view_audit": true, "view_evidence": true, "view_kgraph": true, "server_health": true, "device_management": true, "rca": true, "live_logs": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
 	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('operator', '{"monitoring": true, "incident_create": true, "incident_update": true, "live_logs": true, "approval_request": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
 	tx.Exec(`INSERT INTO rbac_policies (role_name, permissions) VALUES ('viewer', '{"read_only": true, "monitoring": true, "report": true, "incident_history": true}') ON CONFLICT (role_name) DO UPDATE SET permissions = EXCLUDED.permissions`)
 
@@ -1435,6 +1436,52 @@ func InitializeSchema(db *gorm.DB) error {
 	)`)
 	tx.Exec(`CREATE INDEX IF NOT EXISTS idx_ai_evidence_quality_evaluated ON ai_evidence_quality(evaluated_at DESC)`)
 	tx.Exec(`CREATE INDEX IF NOT EXISTS idx_incident_events_incident_created ON incident_events(incident_id, created_at)`)
+	tx.Exec(`ALTER TABLE ai_evidence_logs ADD COLUMN IF NOT EXISTS created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP`)
+	tx.Exec(`CREATE TABLE IF NOT EXISTS system_telemetry_events (
+		id SERIAL PRIMARY KEY,
+		agent_id VARCHAR(255) NOT NULL,
+		event_type VARCHAR(100) NOT NULL,
+		status VARCHAR(50) NOT NULL,
+		layer INT NOT NULL,
+		payload JSONB NOT NULL,
+		created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+	)`)
+	tx.Exec(`CREATE INDEX IF NOT EXISTS idx_system_telemetry_events_created ON system_telemetry_events(created_at DESC)`)
+	tx.Exec(`DO $$
+	DECLARE
+		parent_tbl TEXT;
+		yr INT;
+		mo INT;
+		part_name TEXT;
+		start_ts TIMESTAMP;
+		end_ts TIMESTAMP;
+	BEGIN
+		FOREACH parent_tbl IN ARRAY ARRAY['incident_events', 'verification_logs', 'ai_audit_trail', 'chat_messages'] LOOP
+			IF EXISTS (
+				SELECT 1 FROM pg_partitioned_table p
+				JOIN pg_class c ON c.oid = p.partrelid
+				WHERE c.relname = parent_tbl
+			) THEN
+				FOR yr IN EXTRACT(YEAR FROM CURRENT_DATE)::INT .. (EXTRACT(YEAR FROM CURRENT_DATE)::INT + 1) LOOP
+					FOR mo IN 1..12 LOOP
+						part_name := format('%s_y%sm%s', parent_tbl, yr, lpad(mo::text, 2, '0'));
+						start_ts := make_timestamp(yr, mo, 1, 0, 0, 0);
+						end_ts := start_ts + INTERVAL '1 month';
+						BEGIN
+							EXECUTE format('CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)', part_name, parent_tbl, start_ts, end_ts);
+						EXCEPTION WHEN OTHERS THEN
+							NULL;
+						END;
+					END LOOP;
+				END LOOP;
+				BEGIN
+					EXECUTE format('CREATE TABLE IF NOT EXISTS %I PARTITION OF %I DEFAULT', parent_tbl || '_default', parent_tbl);
+				EXCEPTION WHEN OTHERS THEN
+					NULL;
+				END;
+			END IF;
+		END LOOP;
+	END $$;`)
 
 	// Schema drift migrations for devices, ai_audit_trail, policy_rules, knowledge_vectors, playbooks
 	tx.Exec(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS layer INTEGER DEFAULT 3`)

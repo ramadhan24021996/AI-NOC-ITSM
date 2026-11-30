@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go_incident_analysis/portal/dashboard/middleware"
 )
 
 // validHostOrIP validates that a string is a safe IP address or hostname
@@ -61,6 +62,14 @@ func (h *Handler) SyncRemoteRoutes(c *gin.Context) {
 
 // RemoteLaunch triggers RustDesk, AnyDesk, VNC, RDP, or SSH remote sessions.
 func (h *Handler) RemoteLaunch(c *gin.Context) {
+	if h.db != nil {
+		roleVal, _ := c.Get("role")
+		role, _ := roleVal.(string)
+		if !middleware.CheckPermission(h.db, role, "remote_access") && !middleware.CheckPermission(h.db, role, "access_config") {
+			c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Role does not have remote_access permission"})
+			return
+		}
+	}
 	var rawReq struct {
 		Tool     string `json:"tool"`
 		Type     string `json:"type"`

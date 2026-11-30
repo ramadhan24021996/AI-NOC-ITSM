@@ -243,6 +243,112 @@ JARVIS_TOOLS: List[Dict[str, Any]] = [
             "required": ["incident_id"]
         }
     },
+    # ── Phase 2: GraphRAG & Next-Gen AIOps Tools ─────────────────────────────
+    {
+        "name": "graph_rag_diagnose",
+        "description": (
+            "Jalankan analisis GraphRAG (gabungan 2-hop Knowledge Graph dependensi sistem + pencarian SOP/KB RAG 2.0). "
+            "Gunakan untuk analisa akar masalah sistemik, dampak lintas-aset, atau rekomendasi SOP berbasis topologi. "
+            "Contoh trigger: 'analisa dampak gangguan printer gudang pakai graphrag', 'cari akar masalah dan SOP untuk server-01', "
+            "'dampak sistemik jika gateway down'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Keluhan, gejala, atau pertanyaan teknis yang ingin didiagnosa"
+                },
+                "target_asset": {
+                    "type": "string",
+                    "description": "Nama perangkat, layanan, atau node topologi target (opsional, contoh: DESKTOP-01, postgres, nats)"
+                }
+            },
+            "required": ["query"]
+        }
+    },
+    {
+        "name": "simulate_blast_radius",
+        "description": (
+            "Simulasikan blast radius dan dampak upstream/downstream sebelum mengeksekusi tindakan remediasi. "
+            "Gunakan ketika operator bertanya apa dampak jika suatu service/device di-restart atau dimatikan. "
+            "Contoh trigger: 'simulasi blast radius restart postgres', 'apa dampak jika router site-1 di-reboot', "
+            "'cek efek samping remediasi insiden 12'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "target_asset": {
+                    "type": "string",
+                    "description": "Nama aset, service, atau perangkat yang akan disimulasikan dampaknya"
+                },
+                "proposed_action": {
+                    "type": "string",
+                    "description": "Tindakan yang direncanakan (contoh: RESTART_SPOOLER, REBOOT_GATEWAY). Opsional."
+                },
+                "incident_id": {
+                    "type": "string",
+                    "description": "ID insiden jika ingin menyertakan simulasi counterfactual. Opsional."
+                }
+            },
+            "required": ["target_asset"]
+        }
+    },
+    {
+        "name": "inspect_evidence_readiness",
+        "description": (
+            "Periksa kesiapan bukti forensik (Evidence Explorer) dan kepatuhan Rule #6 Dual-Evidence Binding "
+            "(execution_evidence + post_remediation_evidence) untuk sebuah insiden atau keseluruhan sistem. "
+            "Contoh trigger: 'cek evidence readiness insiden 10', 'kenapa tiket belum resolved', "
+            "'cek status bukti forensik AI', 'apakah dual evidence sudah lengkap'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "incident_id": {
+                    "type": "string",
+                    "description": "ID insiden spesifik (contoh: 1896725 atau 12). Kosongkan untuk ringkasan kesiapan bukti global."
+                }
+            },
+            "required": []
+        }
+    },
+    {
+        "name": "query_nats_stream_health",
+        "description": (
+            "Cek status kesehatan broker NATS JetStream, latency RTT, jumlah subject aktif, jumlah stream, dan total pesan. "
+            "Contoh trigger: 'cek status NATS', 'bagaimana throughput JetStream', 'cek health stream broker', "
+            "'cek subject telemetry di NATS'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "filter_subject": {
+                    "type": "string",
+                    "description": "Kata kunci filter nama subject atau stream NATS (opsional, contoh: telemetry, chat, incident)"
+                }
+            },
+            "required": []
+        }
+    },
+    {
+        "name": "generate_postmortem_draft",
+        "description": (
+            "Susun draf laporan Post-Mortem dan rekomendasi SOP untuk sebuah insiden berdasarkan data analisis RCA "
+            "serta bukti forensik live (patuh Rule #6). "
+            "Contoh trigger: 'buatkan post-mortem insiden 15', 'rangkum laporan pasca-insiden 1896725', 'generate postmortem'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "incident_id": {
+                    "type": "string",
+                    "description": "ID insiden yang akan dibuatkan draf Post-Mortem (contoh: 15 atau INC-15)"
+                }
+            },
+            "required": ["incident_id"]
+        }
+    },
 ]
 
 

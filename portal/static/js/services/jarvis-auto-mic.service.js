@@ -188,8 +188,15 @@
       }
       if (!talking) {
         global.mouthOpening = 0;
+        global.jarvisAudioBands = null;
+        if (global.JarvisWebGL && typeof global.JarvisWebGL.setState === 'function') {
+          global.JarvisWebGL.setState('LISTENING');
+        }
         setTimeout(() => { global.mouthOpening = 0; }, 50);
         return;
+      }
+      if (global.JarvisWebGL && typeof global.JarvisWebGL.setState === 'function') {
+        global.JarvisWebGL.setState('SPEAKING');
       }
 
       const targetAudio = audioEl || this.currentAudioEl;
@@ -227,6 +234,7 @@
             return;
           }
           analyser.getByteFrequencyData(freqData);
+          global.jarvisAudioBands = freqData;
           // Human vocal formant band (~150Hz - 3.8kHz -> bins 2..28 on 256-FFT)
           let sum = 0;
           const startBin = 2;

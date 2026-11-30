@@ -40,6 +40,8 @@ const (
 type CommandPayload struct {
 	Command       string                 `json:"command"`
 	Params        map[string]interface{} `json:"params"`
+	AgentID       string                 `json:"agent_id,omitempty"`
+	Target        string                 `json:"target,omitempty"`
 	Timestamp     int64                  `json:"timestamp,omitempty"`
 	Token         string                 `json:"token,omitempty"`
 	ExecutionID   string                 `json:"execution_id,omitempty"`
@@ -253,6 +255,14 @@ func loadSecurityKey() {
 
 func saveDurableIdempotencyEntry(execID string, resp map[string]interface{}) {
 	idempotencyCacheMu.Lock()
+	if len(idempotencyCache) >= maxReplayEntries {
+		for k := range idempotencyCache {
+			delete(idempotencyCache, k)
+			if len(idempotencyCache) < maxReplayEntries {
+				break
+			}
+		}
+	}
 	idempotencyCache[execID] = resp
 	idempotencyCacheMu.Unlock()
 }
@@ -1227,18 +1237,20 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		}
 	}
 
-	// P2 - STATE SNAPSHOT & ROLLBACK ENGINE
+	// P2 - STATE SNAPSHOT & ROLLBACK ENGINE (stored in protected cacheDir with 0600, never /tmp)
+	snapshotPath := filepath.Join(cacheDir, "state.bak")
 	isDangerousCommand := (cmd == "FLUSH_DNS" || cmd == "RESTART_NATS")
 	if isDangerousCommand {
-		fmt.Println("[AGENT P2-SNAPSHOT] Creating pre-execution state snapshot to /tmp/state.bak...")
+		fmt.Printf("[AGENT P2-SNAPSHOT] Creating pre-execution state snapshot to %s...\n", snapshotPath)
+		_ = os.MkdirAll(cacheDir, 0700)
 		snapshotData := fmt.Sprintf("CMD:%s\nTIMESTAMP:%d\nSTATE_HASH:%s", cmd, time.Now().Unix(), getStateFingerprint())
-		_ = os.WriteFile("/tmp/state.bak", []byte(snapshotData), 0644)
+		_ = os.WriteFile(snapshotPath, []byte(snapshotData), 0600)
 	}
 
 	switch cmd {
 	case "ROLLBACK_STATE":
-		if _, err := os.Stat("/tmp/state.bak"); err == nil {
-			data, _ := os.ReadFile("/tmp/state.bak")
+		if _, err := os.Stat(snapshotPath); err == nil {
+			data, _ := os.ReadFile(snapshotPath)
 			return map[string]interface{}{
 				"status":  "success",
 				"message": fmt.Sprintf("[ROLLBACK ENGINE] Successfully reverted to snapshot:\n%s", string(data)),
@@ -1247,76 +1259,34 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 		return map[string]interface{}{"status": "error", "message": "No snapshot found to rollback"}
 
 	case "UPDATE_AGENT":
-		urlStr, _ := params["download_url"].(string)
-		expectedHash, _ := params["sha256"].(string)
-		if urlStr == "" || expectedHash == "" {
-			return map[string]interface{}{"status": "error", "message": "Missing download_url or sha256"}
-		}
-
-		fmt.Printf("[OTA UPDATE] Received secure update request from %s\n", urlStr)
-
-		// 1. Download to temp file
-		tmpFile := "/tmp/osi_agent_update.bin"
-		resp, err := http.Get(urlStr)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Download failed: " + err.Error()}
-		}
-		defer resp.Body.Close()
-
-		out, err := os.Create(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to create temp file: " + err.Error()}
-		}
-		_, err = io.Copy(out, resp.Body)
-		out.Close()
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to write temp file: " + err.Error()}
-		}
-
-		// 2. Verify SHA-256 Signature
-		f, err := os.Open(tmpFile)
-		if err != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to open downloaded file: " + err.Error()}
-		}
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return map[string]interface{}{"status": "error", "message": "Hashing failed: " + err.Error()}
-		}
-		f.Close()
-		actualHash := hex.EncodeToString(h.Sum(nil))
-		expectedClean := strings.ToLower(strings.TrimSpace(expectedHash))
-		if expectedClean == "" || expectedClean == "skip" || len(expectedClean) != 64 || actualHash != expectedClean {
-			os.Remove(tmpFile)
-			return map[string]interface{}{"status": "error", "message": fmt.Sprintf("Hash mismatch or invalid SHA-256 signature. Expected: %s, Got: %s (Malware prevention active)", expectedHash, actualHash)}
-		}
-
-		// 3. Replace executable safely across different mount points / filesystems (EXDEV safe)
 		exePath, err := os.Executable()
 		if err != nil {
 			return map[string]interface{}{"status": "error", "message": "Failed to get executable path: " + err.Error()}
 		}
-		_ = os.Remove(exePath) // Linux allows removing running binary
+
+		fmt.Printf("[OTA UPDATE] Verifying signed update request...\n")
+		tmpFile, err := verifyAndStageOTA(params, exePath)
+		if err != nil {
+			return map[string]interface{}{"status": "error", "message": "OTA security verification failed: " + err.Error()}
+		}
+		defer os.Remove(tmpFile)
 
 		srcData, errRead := os.ReadFile(tmpFile)
 		if errRead != nil {
-			return map[string]interface{}{"status": "error", "message": "Failed to read downloaded binary: " + errRead.Error()}
+			return map[string]interface{}{"status": "error", "message": "Failed to read verified binary: " + errRead.Error()}
 		}
+		_ = os.Remove(exePath) // Linux allows removing running binary
 		if errWrite := os.WriteFile(exePath, srcData, 0755); errWrite != nil {
 			return map[string]interface{}{"status": "error", "message": "Failed to write executable: " + errWrite.Error()}
 		}
-		_ = os.Remove(tmpFile)
-
-		// 4. Ensure executable permissions
 		_ = os.Chmod(exePath, 0755)
 
-		// 5. Restart service quietly without /tmp script or shell
 		go func() {
 			time.Sleep(2 * time.Second)
 			_ = exec.Command("systemctl", "restart", "osi-agent").Run()
 		}()
 
-		return map[string]interface{}{"status": "success", "message": "Secure OTA update verified and applied. Restarting linux agent..."}
+		return map[string]interface{}{"status": "success", "message": "ECDSA-signed OTA update verified and applied. Restarting linux agent..."}
 
 	default:
 		// P2.5 - CAPABILITY-BASED EXECUTION
@@ -1337,16 +1307,25 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 				}
 			}
 
-			// Sprint T: Replace {target} placeholder for dynamic diagnostic commands
+			// Sprint T: Replace {target} placeholder for dynamic diagnostic/service commands after strict validation
 			var finalArgs []string
 			targetVal, _ := params["target"].(string)
+			targetVal = strings.TrimSpace(targetVal)
 			for _, arg := range capDef.Args {
 				if strings.Contains(arg, "{target}") {
-					if targetVal != "" {
-						arg = strings.ReplaceAll(arg, "{target}", targetVal)
-					} else {
+					if targetVal == "" {
 						return map[string]interface{}{"status": "error", "message": "Missing required 'target' parameter for this command."}
 					}
+					if cmd == "SERVICE_RESTART" || cmd == "RESTART_SERVICE" {
+						if !isAllowedLinuxServiceName(targetVal) {
+							return map[string]interface{}{"status": "error", "message": fmt.Sprintf("ACTION_BLOCKED: Service '%s' is not in the allowed Linux service restart list.", targetVal)}
+						}
+					} else {
+						if !isValidNetworkTarget(targetVal) {
+							return map[string]interface{}{"status": "error", "message": fmt.Sprintf("INVALID_TARGET: Diagnostic target '%s' failed security validation.", targetVal)}
+						}
+					}
+					arg = strings.ReplaceAll(arg, "{target}", targetVal)
 				}
 				finalArgs = append(finalArgs, arg)
 			}
@@ -1535,7 +1514,13 @@ func executeAgentCommand(cmd string, params map[string]interface{}) map[string]i
 	case "SHOW_CHAT":
 		serverIPForChat := masterIP
 		if overrideIP, ok := params["server_ip"].(string); ok && overrideIP != "" {
-			serverIPForChat = overrideIP
+			if !isAllowedServerHost(overrideIP) {
+				return map[string]interface{}{"status": "error", "message": "Invalid server_ip parameter"}
+			}
+			serverIPForChat = strings.TrimSpace(overrideIP)
+		}
+		if !isAllowedServerHost(serverIPForChat) {
+			serverIPForChat = "127.0.0.1"
 		}
 		go func() {
 			chatURL := fmt.Sprintf("http://%s/?mode=chat#live-chat", serverIPForChat)
@@ -1590,13 +1575,21 @@ func startCommandServer() {
 	}
 }
 
+var commandExecutor = executeAgentCommand
+
 func handleCommandConnection(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 
-	reader := bufio.NewReader(conn)
+	limited := io.LimitReader(conn, maxCommandPayloadBytes+1)
+	reader := bufio.NewReader(limited)
 	data, err := reader.ReadBytes('\n')
 	if err != nil && err != io.EOF {
+		return
+	}
+	if len(data) > maxCommandPayloadBytes {
+		resp, _ := json.Marshal(map[string]interface{}{"status": "error", "message": "Payload exceeds maximum allowed size"})
+		_, _ = conn.Write(append(resp, '\n'))
 		return
 	}
 
@@ -1607,61 +1600,39 @@ func handleCommandConnection(conn net.Conn) {
 		return
 	}
 
-	// Idempotency check
-	if payload.ExecutionID != "" {
-		idempotencyCacheMu.RLock()
-		cachedResp, exists := idempotencyCache[payload.ExecutionID]
-		idempotencyCacheMu.RUnlock()
-		if exists {
-			fmt.Printf("[AGENT IDEMPOTENCY] Duplicate execution_id=%s — cache hit\n", payload.ExecutionID)
-			respBytes, _ := json.Marshal(cachedResp)
-			_, _ = conn.Write(append(respBytes, '\n'))
-			return
-		}
-	}
-
-	// HMAC verification — identical to Windows agent (modern + legacy)
-	paramsBytes, _ := json.Marshal(payload.Params)
-	paramsHashArr := sha256.Sum256(paramsBytes)
-	paramsHashHex := hex.EncodeToString(paramsHashArr[:])
-	execID := payload.ExecutionID
-	verified := false
-
-	for _, key := range [][]byte{securityKey} { // [K-02] no fallback key
-		msg := fmt.Sprintf("%s:%d:%s:%s", payload.Command, payload.Timestamp, paramsHashHex, execID)
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte(msg))
-		if hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(payload.Token)) {
-			verified = true
-			break
-		}
-	}
-	if !verified {
-		for _, key := range [][]byte{securityKey} { // [K-02] no fallback key
-			msg := fmt.Sprintf("%s:%d", payload.Command, payload.Timestamp)
-			mac := hmac.New(sha256.New, key)
-			mac.Write([]byte(msg))
-			if hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(payload.Token)) {
-				verified = true
-				break
-			}
-		}
-	}
-
-	// Allow local connections without token (same as Windows)
-	remoteIP, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-	isLocal := remoteIP == "127.0.0.1" || remoteIP == "::1"
-	if !isLocal && !verified {
+	// 1. Enforce strict cryptographic HMAC verification FIRST for ALL connections (no loopback bypass, no legacy cmd:ts fallback)
+	if ok, errMsg := verifyCommandHMAC(securityKey, payload.Command, payload.Timestamp, payload.ExecutionID, payload.Params, payload.Token); !ok {
 		resp, _ := json.Marshal(map[string]interface{}{
 			"status":  "error",
-			"message": "Unauthorized remote execution: invalid HMAC signature token",
+			"message": errMsg,
 		})
 		_, _ = conn.Write(append(resp, '\n'))
 		return
 	}
 
+	// 2. Enforce agent identity binding and target consistency
+	if ok, errMsg := validateCommandEnvelope(payload, agentName); !ok {
+		resp, _ := json.Marshal(map[string]interface{}{
+			"status":  "error",
+			"message": errMsg,
+		})
+		_, _ = conn.Write(append(resp, '\n'))
+		return
+	}
+
+	// 3. Atomic bounded + persistent replay protection (rejects duplicate & concurrent in-flight execution_id)
+	if ok, errMsg := tryAcquireExecutionSlot(payload.ExecutionID); !ok {
+		resp, _ := json.Marshal(map[string]interface{}{
+			"status":  "error",
+			"message": errMsg,
+		})
+		_, _ = conn.Write(append(resp, '\n'))
+		return
+	}
+	defer completeExecutionSlot(payload.ExecutionID)
+
 	preHash := getStateFingerprint()
-	response := executeAgentCommand(payload.Command, payload.Params)
+	response := commandExecutor(payload.Command, payload.Params)
 	postHash := getStateFingerprint()
 
 	if payload.ExecutionID != "" {
@@ -1803,6 +1774,7 @@ func main() {
 	loadServerIP()
 	resolveAgentName()
 	loadSecurityKey()
+	loadDurableReplayStore()
 	loadAgentCapabilities()
 
 	fmt.Printf("[AGENT] Linux Agent %s running. UUID: %s\n", AgentVersion, agentUUID)

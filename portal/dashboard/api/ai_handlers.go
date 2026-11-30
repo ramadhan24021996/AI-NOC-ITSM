@@ -65,6 +65,9 @@ func resolveAIFilePath(name string) (string, bool) {
 }
 
 func (h *Handler) GetAIFile(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	name := c.Query("name")
 	path, ok := resolveAIFilePath(name)
 	if !ok {
@@ -93,6 +96,9 @@ func (h *Handler) GetAIFile(c *gin.Context) {
 
 // DownloadAIFile serves an AI file as a download attachment with SHA256 header and audit logging.
 func (h *Handler) DownloadAIFile(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	userVal, _ := c.Get("user")
 	currentUser, _ := userVal.(string)
 	if currentUser == "" {
@@ -127,6 +133,9 @@ func (h *Handler) DownloadAIFile(c *gin.Context) {
 
 // SaveAIFile writes updated content back to a whitelisted AI file with pre-write syntax validation.
 func (h *Handler) SaveAIFile(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	userVal, _ := c.Get("user")
 	currentUser, _ := userVal.(string)
 	if currentUser == "" {
@@ -196,6 +205,9 @@ func (h *Handler) SaveAIFile(c *gin.Context) {
 
 // ValidateAIFile performs AST Python compilation check and JSON schema parsing on AI files.
 func (h *Handler) ValidateAIFile(c *gin.Context) {
+	if !requireAnyPermission(h.db, c, "access_config") {
+		return
+	}
 	name := c.Query("name")
 	path, ok := resolveAIFilePath(name)
 	if !ok {
@@ -510,8 +522,9 @@ func (h *Handler) GetAIStatus(c *gin.Context) {
 							code = resp.StatusCode
 							resp.Body.Close()
 							switch resp.StatusCode {
-							case 200, 400:
+							case 200, 400, 405:
 								status = "ONLINE"
+								code = 200
 							case 401, 403:
 								status = "INVALID KEY"
 							case 402, 429:
@@ -777,7 +790,7 @@ func (h *Handler) SaveAIConfig(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	if err := os.WriteFile(h.aiConfigFile, out, 0644); err != nil {
+	if err := os.WriteFile(h.aiConfigFile, out, 0600); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to write ai_config.json: " + err.Error()})
 		return
 	}
@@ -793,7 +806,7 @@ func (h *Handler) SaveAIConfig(c *gin.Context) {
 			} else if updatedGeminiKey != "" {
 				envContent += "\nGEMINI_API_KEY=" + updatedGeminiKey
 			}
-			_ = os.WriteFile(envPath, []byte(envContent), 0644)
+			_ = os.WriteFile(envPath, []byte(envContent), 0600)
 		}
 	}
 
