@@ -153,7 +153,7 @@ for p in panels:
 
 # 11. Round 4: WebSocket Realtime Frame Payload Reading Test
 echo "\n[STEP 11] Running Gorilla WebSocket Realtime Frame Payload Audit..."
-go test -v ./portal/dashboard/api/... -run TestWebSocket_HandshakeEndpoints
+go test -v ./03_logika_server_go/3_fitur_utama_organisms/armada_perangkat_dan_printer/... -run TestWebSocket_HandshakeEndpoints
 echo "✔ PASS: Gorilla WebSocket Frame Payload (TextMessage JSON) verified."
 
 echo "\n======================================================================"

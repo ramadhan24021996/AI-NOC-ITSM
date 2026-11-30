@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"go_incident_analysis/SERVER/go_core/security"
-	"go_incident_analysis/portal/pkg/otacrypto"
+	"go_incident_analysis/03_logika_server_go/1_aturan_dan_keamanan_atoms/otacrypto"
 )
 
 // EmbeddedOTAPublicKeyPEM may be set at build time via -ldflags "-X main.EmbeddedOTAPublicKeyPEM=..."

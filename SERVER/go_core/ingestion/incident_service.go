@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"go_incident_analysis/SERVER/go_core/database"
 	"go_incident_analysis/SERVER/go_core/security"
-	"go_incident_analysis/portal/dashboard/knowledge"
+	"go_incident_analysis/03_logika_server_go/3_fitur_utama_organisms/pengawas_dan_pengetahuan/knowledge"
 )
 
 // getServerIP mengembalikan IP server yang valid agar client agent dapat tersambung ke OSI Support Chat

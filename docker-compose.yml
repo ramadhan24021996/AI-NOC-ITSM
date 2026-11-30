@@ -191,7 +191,7 @@ services:
   dashboard-server:
     build:
       context: .
-      dockerfile: portal/Dockerfile
+      dockerfile: 02_program_siap_jalan_apps/server_portal_web/Dockerfile
     container_name: osi-dashboard-server
     security_opt:
       - no-new-privileges:true
@@ -259,7 +259,7 @@ services:
   secure-relay:
     build:
       context: .
-      dockerfile: portal/Dockerfile.secure_relay
+      dockerfile: 02_program_siap_jalan_apps/server_penghubung_aman/Dockerfile
     container_name: osi-secure-relay
     restart: always
     security_opt:

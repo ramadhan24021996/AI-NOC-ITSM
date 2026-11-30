@@ -43,7 +43,7 @@ class ORRGateEvaluator:
 
     def check_orr2_no_hardcoded_secrets(self) -> bool:
         checked = [
-            "portal/server_auditor.go",
+            "03_logika_server_go/4_pintu_api_dan_satpam_templates/server/server_auditor.go",
             "SERVER/go_core/ingestion/ingestion_server.go",
             "SERVER/go_core/ingestion/telegram_service.go",
         ]
@@ -98,8 +98,8 @@ class ORRGateEvaluator:
             "./SERVER/go_core/security",
             "./SERVER/go_core/ingestion",
             "./SERVER/go_core/telegram_bot",
-            "./portal/dashboard/middleware",
-            "./portal/dashboard/ldap",
+            "./03_logika_server_go/4_pintu_api_dan_satpam_templates/middleware",
+            "./03_logika_server_go/2_koneksi_layanan_molecules/ldap",
         ]
         res = subprocess.run(cmd, cwd=str(self.root), capture_output=True, text=True)
         if res.returncode != 0:

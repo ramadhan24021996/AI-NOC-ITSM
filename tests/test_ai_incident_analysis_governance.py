@@ -27,16 +27,19 @@ def test_ws_ia1_go_portal_rule6_and_nats_approval_contract():
     3. GetIncidents must coalesce missing status to 'OPEN', not 'RESOLVED'.
     4. closed_loop.go and state_machine.go must enforce Rule #6 GuardTransition + POST_REMEDIATION_EVIDENCE.
     """
-    incident_go = (REPO_ROOT / "portal/dashboard/incident/incident.go").read_text(encoding="utf-8")
-    closed_loop_go = (REPO_ROOT / "portal/dashboard/incident/closed_loop.go").read_text(encoding="utf-8")
-    state_machine_go = (REPO_ROOT / "portal/dashboard/incident/state_machine.go").read_text(encoding="utf-8")
+    inc_base = REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/manajemen_insiden"
+    insiden_daftar_go = (inc_base / "insiden_daftar.go").read_text(encoding="utf-8")
+    timeline_approval_go = (inc_base / "timeline_approval.go").read_text(encoding="utf-8")
+    approval_mit_go = (inc_base / "approval_mitigasi.go").read_text(encoding="utf-8")
+    closed_loop_go = (inc_base / "closed_loop.go").read_text(encoding="utf-8")
+    state_machine_go = (inc_base / "state_machine.go").read_text(encoding="utf-8")
 
     # 1. GetIncidents default status is 'OPEN'
-    assert "COALESCE(s.status, i.raw_data->>'status', 'OPEN') as status" in incident_go
-    assert "COALESCE(s.status, i.raw_data->>'status', 'RESOLVED') as status" not in incident_go
+    assert "COALESCE(s.status, i.raw_data->>'status', 'OPEN') as status" in insiden_daftar_go
+    assert "COALESCE(s.status, i.raw_data->>'status', 'RESOLVED') as status" not in insiden_daftar_go
 
     # 2. DirectApproveTimeline section check
-    direct_approve_block = incident_go.split("func (h *Handler) DirectApproveTimeline")[1].split(
+    direct_approve_block = timeline_approval_go.split("func (h *Handler) DirectApproveTimeline")[1].split(
         "func (h *Handler) DirectRejectTimeline"
     )[0]
     assert "validated_knowledge_base" not in direct_approve_block, (
@@ -49,9 +52,7 @@ def test_ws_ia1_go_portal_rule6_and_nats_approval_contract():
     assert re.search(r'"status":\s+"IN_PROGRESS"', direct_approve_block)
 
     # 3. ApproveMitigation & RejectMitigation publish approval.decision with approvedIncidentID / rejectedIncidentID
-    approve_mit_block = incident_go.split("func (h *Handler) ApproveMitigation")[1].split(
-        "func (h *Handler) RejectMitigation"
-    )[0]
+    approve_mit_block = approval_mit_go.split("func (h *Handler) ApproveMitigation")[1]
     assert '"approval.decision"' in approve_mit_block
     assert "approvedIncidentID" in approve_mit_block
 
@@ -225,11 +226,11 @@ def test_ws_ia6_system_wide_embeddings_taxonomy_and_auditor():
     assert "ENABLE_CHAOS_MONKEY=${ENABLE_CHAOS_MONKEY:-false}" in compose_src
     assert "ENABLE_CHAOS_MONKEY=true" not in compose_src
 
-    portal_sm = (REPO_ROOT / "portal/state_machine.go").read_text(encoding="utf-8")
+    portal_sm = (REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/manajemen_insiden/state_machine.go").read_text(encoding="utf-8")
     assert "RULE_6_VIOLATION" in portal_sm
     assert "POST_REMEDIATION_EVIDENCE" in portal_sm
 
-    auditor_src = (REPO_ROOT / "portal/server_auditor.go").read_text(encoding="utf-8")
+    auditor_src = (REPO_ROOT / "03_logika_server_go/4_pintu_api_dan_satpam_templates/server/server_auditor.go").read_text(encoding="utf-8")
     assert "aiSubAgentOnlineCount" in auditor_src
     assert 'checkTCP("osi-python-ai-core:8088")' in auditor_src
     assert 'checkTCP("osi-jarvis-voice-server:8089")' in auditor_src
@@ -340,15 +341,18 @@ def test_ws_ia7_level5_sovereign_aiops_enhancements():
 def test_ws_ia8_distribution_pipeline_and_agent_mesh():
     """WS-IA8: Distribution Pipeline (Jalur Distribusi) and Distribution Agent (Agent Distribusi) audit & verification."""
     # 1. NATS "remediation.execute" & "remediation.rollback" Execution Relay in Go Portal
-    auditor_src = (REPO_ROOT / "portal/server_auditor.go").read_text(encoding="utf-8")
-    assert 'QueueSubscribe("remediation.execute", "dashboard-remediation-group"' in auditor_src
-    assert 'QueueSubscribe("remediation.rollback", "dashboard-remediation-group"' in auditor_src
-    assert "agentHMACKey()" in auditor_src
-    assert "remediation.site.%s.%s" in auditor_src
-    assert "offline_queue:jobs" in auditor_src
+    srv_dir = REPO_ROOT / "03_logika_server_go/4_pintu_api_dan_satpam_templates/server"
+    auditor_src = (srv_dir / "server_auditor.go").read_text(encoding="utf-8")
+    rem_worker_src = (srv_dir / "nats_remediation_worker.go").read_text(encoding="utf-8")
+    rb_worker_src = (srv_dir / "nats_rollback_worker.go").read_text(encoding="utf-8")
+    assert 'QueueSubscribe("remediation.execute", "dashboard-remediation-group"' in rem_worker_src
+    assert 'QueueSubscribe("remediation.rollback", "dashboard-remediation-group"' in rb_worker_src
+    assert "agentkey.AgentHMACKey()" in auditor_src
+    assert "remediation.site.%s.%s" in rem_worker_src
+    assert "offline_queue:jobs" in rem_worker_src
 
     # 2. fleet_devices SQL Schema Alignment (no nonexistent 'name' or 'ip_address' columns)
-    ota_src = (REPO_ROOT / "portal/dashboard/api/fleet_ota.go").read_text(encoding="utf-8")
+    ota_src = (REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/armada_perangkat_dan_printer/fleet_ota.go").read_text(encoding="utf-8")
     assert "hardware_info->>'ip'" in ota_src
     assert "fleet_devices WHERE LOWER(pc_name) = LOWER(?) OR LOWER(COALESCE(hostname, '')) = LOWER(?)" in ota_src
 
@@ -387,27 +391,28 @@ def test_ws_ia9_frontend_backend_api_and_dashboard_alignment():
     assert "location ^~ /api/approval" not in nginx_src
 
     # 2. Go Portal Backend Route Alignment
-    incident_src = (REPO_ROOT / "portal/dashboard/incident/incident.go").read_text(encoding="utf-8")
+    incident_src = (REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/manajemen_insiden/incident.go").read_text(encoding="utf-8")
     assert 'r.GET("/api/fleet/incidents", h.GetIncidents)' in incident_src
     assert 'r.POST("/api/hitl/replay/:id", h.ReplayDLQ)' in incident_src
     assert 'r.POST("/api/hitl/replay_all", h.ReplayAllDLQ)' in incident_src
     assert 'r.POST("/api/hitl/replay-all", h.ReplayAllDLQ)' in incident_src
     assert 'r.POST("/api/v1/enterprise/rag/reindex", h.ReindexRAG)' in incident_src
 
-    api_src = (REPO_ROOT / "portal/dashboard/api/api.go").read_text(encoding="utf-8")
+    api_src = (REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/armada_perangkat_dan_printer/api.go").read_text(encoding="utf-8")
     assert 'r.GET("/api/health", h.Health)' in api_src
     assert 'r.GET("/api/health/services", h.GetSystemHealth)' in api_src
     assert 'r.GET("/api/printers", h.GetPrintersLive)' in api_src
-    assert 'r.POST("/api/ai_command", h.AICommand)' in api_src
 
     # 3. Middleware Public Exact Whitelist Alignment
-    mw_src = (REPO_ROOT / "portal/dashboard/middleware/middleware.go").read_text(encoding="utf-8")
+    mw_src = (REPO_ROOT / "03_logika_server_go/4_pintu_api_dan_satpam_templates/middleware/middleware.go").read_text(encoding="utf-8")
     assert '"/api/health":' in mw_src
     assert '"/api/health/services":' in mw_src
     assert '"/api/ai_command":' in mw_src
 
     # 4. Portal Guest AI Command Handler
-    chat_src = (REPO_ROOT / "portal/dashboard/api/chat_handlers.go").read_text(encoding="utf-8")
+    chat_handler_src = (REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/obrolan_operator_dan_klien/handler.go").read_text(encoding="utf-8")
+    chat_src = (REPO_ROOT / "03_logika_server_go/3_fitur_utama_organisms/obrolan_operator_dan_klien/rest_ai_command.go").read_text(encoding="utf-8")
+    assert 'r.POST("/api/ai_command", h.AICommand)' in chat_handler_src
     assert "func (h *Handler) AICommand" in chat_src
 
 
