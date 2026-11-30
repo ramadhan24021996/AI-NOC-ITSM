@@ -65,16 +65,24 @@ class ProactiveReasoner:
     """
 
     def __init__(self):
-        self._gemini_api_key = self._load_gemini_key()
         try:
-            from SERVER.jarvis.conversation.conversational_llm import resolve_gemini_models
+            from SERVER.jarvis.conversation.conversational_llm import load_gemini_key_pool, resolve_gemini_models
+            self._gemini_keys = load_gemini_key_pool()
             self._models = resolve_gemini_models()
         except Exception:
+            self._gemini_keys = []
             self._models = ["gemini-3.5-flash", "gemini-flash-latest"]
+        self._key_idx = 0
+        self._gemini_api_key = self._gemini_keys[0] if self._gemini_keys else self._load_gemini_key()
+        if self._gemini_api_key and self._gemini_api_key not in self._gemini_keys:
+            self._gemini_keys.insert(0, self._gemini_api_key)
         self._model = self._models[0]
         self._enabled = bool(self._gemini_api_key)
         if self._enabled:
-            logger.info("[ProactiveReasoner] ✅ Gemini initialized — proactive insights ACTIVE.")
+            logger.info(
+                "[ProactiveReasoner] ✅ Gemini initialized (%d key(s), model=%s) — proactive insights ACTIVE.",
+                len(self._gemini_keys), self._model
+            )
         else:
             logger.warning("[ProactiveReasoner] ⚠️ Gemini API key not found — proactive insights DISABLED.")
 
@@ -160,11 +168,10 @@ class ProactiveReasoner:
         return ""
 
     def _call_gemini_model(self, model: str, prompt: str) -> str:
-        """Panggil satu model Gemini REST API untuk menghasilkan insight."""
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:generateContent?key={self._gemini_api_key}"
-        )
+        """Panggil satu model Gemini REST API dengan rotasi key pool untuk menghasilkan insight."""
+        keys = getattr(self, "_gemini_keys", None) or ([self._gemini_api_key] if self._gemini_api_key else [])
+        if not keys:
+            return ""
         data = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -173,26 +180,38 @@ class ProactiveReasoner:
                 "stopSequences": ["\n\n"],
             }
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(data).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
-                candidates = resp_data.get("candidates", [])
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts", [])
-                    text = parts[0].get("text", "").strip() if parts else ""
-                    # Bersihkan output dari artefak markdown
-                    text = text.replace("**", "").replace("*", "").replace("```", "").strip()
-                    return text
-        except urllib.error.HTTPError as e:
-            logger.warning("[ProactiveReasoner] Gemini HTTP error %s: %s", e.code, e.reason)
-        except Exception as e:
-            logger.debug("[ProactiveReasoner] Gemini call failed (non-fatal): %s", e)
+        payload = json.dumps(data).encode("utf-8")
+        for offset in range(len(keys)):
+            idx = (getattr(self, "_key_idx", 0) + offset) % len(keys)
+            api_key = keys[idx]
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{model}:generateContent?key={api_key}"
+            )
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    resp_data = json.loads(resp.read().decode("utf-8"))
+                    candidates = resp_data.get("candidates", [])
+                    if candidates:
+                        parts = candidates[0].get("content", {}).get("parts", [])
+                        text = parts[0].get("text", "").strip() if parts else ""
+                        text = text.replace("**", "").replace("*", "").replace("```", "").strip()
+                        self._key_idx = idx
+                        return text
+            except urllib.error.HTTPError as e:
+                logger.warning("[ProactiveReasoner] Gemini HTTP error %s (%s): %s", e.code, model, e.reason)
+                if e.code in (429, 403):
+                    continue
+                return ""
+            except Exception as e:
+                logger.debug("[ProactiveReasoner] Gemini call failed (non-fatal): %s", e)
+                return ""
         return ""
 
     @property

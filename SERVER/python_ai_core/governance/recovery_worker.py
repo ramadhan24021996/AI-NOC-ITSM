@@ -99,7 +99,18 @@ class RecoveryOrchestrator:
         exec_id = job.get("execution_id")
         action = job.get("action")
         retry_count = job.get("retry_count", 0)
-        max_retry = job.get("max_retry", 5)
+        max_retry = job.get("max_retry")
+        if max_retry is None:
+            max_retry = 5
+            try:
+                if self.conn:
+                    with self.conn.cursor() as cur:
+                        cur.execute("SELECT constraint_value FROM ai_execution_constraints WHERE constraint_key = 'max_retry'")
+                        row = cur.fetchone()
+                        if row and row[0]:
+                            max_retry = max(1, int(row[0]))
+            except Exception:
+                pass
         exec_token = job.get("execution_token", {})
         expected_version = exec_token.get("version", None)
 

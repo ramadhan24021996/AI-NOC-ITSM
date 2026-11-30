@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"go_incident_analysis/SERVER/go_core/security"
+	"go_incident_analysis/portal/dashboard/middleware"
 )
 
 // ValidateCommandSafety provides a dual-layer security guardrail: AST-like canonicalization & Playbook Whitelist check.
@@ -107,6 +108,14 @@ func isObfuscatedOrDestructive(input string) bool {
 
 // OrchestratorCommand handles remote actions.
 func (h *Handler) OrchestratorCommand(c *gin.Context) {
+	if h.db != nil {
+		roleVal, _ := c.Get("role")
+		role, _ := roleVal.(string)
+		if !middleware.CheckPermission(h.db, role, "remote_access") && !middleware.CheckPermission(h.db, role, "restart_containers") && !middleware.CheckPermission(h.db, role, "access_config") {
+			c.JSON(http.StatusForbidden, gin.H{"status": "error", "message": "Role does not have permission to execute orchestrator commands"})
+			return
+		}
+	}
 	var req struct {
 		Command string                 `json:"command"`
 		Target  string                 `json:"target"`

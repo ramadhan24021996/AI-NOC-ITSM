@@ -96,6 +96,51 @@ class FasterWhisperSTTProvider(STTProvider):
         self._is_initialized = False
         self._init_error: Optional[str] = None
         self._stream_buffers: dict = {}
+        self._cached_prompt: str = ""
+        self._cached_prompt_ts: float = 0.0
+
+    def build_dynamic_noc_prompt(self, ttl_sec: float = 60.0) -> str:
+        """
+        Bangun initial_prompt Faster-Whisper secara dinamis:
+        menggabungkan glosarium teknis NOC + istilah Fase 2/3 (GraphRAG, Rule 6, NATS JetStream,
+        Evidence Explorer, Post-Mortem) + nama perangkat live dari EpisodicMemory.
+        """
+        import time as _time
+        now = _time.time()
+        if self._cached_prompt and (now - self._cached_prompt_ts) < ttl_sec:
+            return self._cached_prompt
+
+        # Ringkas & padat agar muat penuh di batas 224 token initial_prompt Whisper tanpa terpotong
+        base_prompt = (
+            "JARVIS, NOC, ITSM, SLA, CPU, RAM, disk, server, printer, print spooler, clear spooler, "
+            "DNS, DHCP, VLAN, VPN, gateway, latency, packet loss, RustDesk, RDP, VNC, "
+            "offline, online, degraded, critical, incident, alert, restart, reboot, flush DNS, rollback, "
+            "HITL, approve, reject, blast radius, RCA, GraphRAG, Knowledge Graph, Evidence Explorer, "
+            "Dual-Evidence, Rule 6, PENDING_VERIFICATION, Post-Mortem, Self-Learning, Playbook Studio, "
+            "PostgreSQL, pgvector, Redis, NATS JetStream, Docker, Gemini, MTTR, kasir, gudang, kantor"
+        )
+
+        live_devices = []
+        try:
+            from SERVER.jarvis.memory.episodic_memory import get_episodic_memory
+            mem = get_episodic_memory()
+            if mem and getattr(mem, "_devices", None):
+                for dev_id in list(mem._devices.keys())[:15]:
+                    clean = str(dev_id).strip()
+                    # Hanya masukkan hostname valid (tanpa spasi, panjang 3-40 karakter)
+                    if clean and " " not in clean and 3 <= len(clean) <= 40:
+                        live_devices.append(clean)
+        except Exception:
+            pass
+
+        if live_devices:
+            prompt = f"{base_prompt}, {', '.join(live_devices)}"
+        else:
+            prompt = base_prompt
+
+        self._cached_prompt = prompt
+        self._cached_prompt_ts = now
+        return prompt
 
     def _lazy_init(self):
         """Lazy-initialize the FasterWhisper model on first use."""
@@ -156,41 +201,8 @@ class FasterWhisperSTTProvider(STTProvider):
 
         # 4. Run FasterWhisper inference
         if self._whisper_model and self._is_initialized:
-            # v3.0: Expanded initial_prompt dengan 60+ istilah teknis NOC.
-            # Didefinisikan di luar try block agar selalu tersedia di except fallback.
-            noc_initial_prompt = (
-                # Nama sistem & persona
-                "Jarvis, JARVIS, NOC, SOC, ITSM, SLA, SLO, SLI, OLA, "
-                # Hardware & metrik
-                "CPU, RAM, GPU, disk, HDD, SSD, UPS, PDU, server, printer, "
-                # Jaringan & protokol
-                "BGP, OSPF, VLAN, VPN, DNS, DHCP, NTP, SNMP, ICMP, TCP, UDP, "
-                "HTTP, HTTPS, FTP, SSH, RDP, VNC, API, IP address, gateway, "
-                "bandwidth, latency, packet loss, throughput, failover, "
-                # Platform remote
-                "RustDesk, RDP, VNC, TeamViewer, AnyDesk, "
-                # Status & kondisi
-                "offline, online, down, degraded, flapping, throttling, overload, "
-                "critical, warning, healthy, incident, alert, anomali, "
-                # Perintah operasional
-                "restart, reboot, flush DNS, recycle, kill process, rollback, "
-                "approve, reject, escalate, assign, remediate, "
-                # HITL & insiden
-                "HITL, approve HITL, reject HITL, INC-001, incident ID, "
-                "blast radius, RCA, causal graph, root cause, "
-                # Site & lokasi
-                "kasir, gudang, kantor, marketing, finance, HRD, pusat, "
-                "cabang, server room, rack, data center, "
-                # Database & platform
-                "PostgreSQL, Redis, Kafka, RabbitMQ, Elasticsearch, NATS, "
-                "Kubernetes, Docker, container, pod, node, cluster, "
-                # Probabilistik & AI
-                "probabilistic, anomaly detection, LLM, Groq, Ollama, Gemini, "
-                "model context, MTTR, MTBF, RTO, RPO, criticality score, "
-                # Perintah menu JARVIS
-                "cek CPU, status printer, status server, live log, "
-                "audit log, sandbox, obsidian sync, ground truth"
-            )
+            # v3.1: Dynamic domain-aware initial_prompt (glosarium NOC + Phase 2/3 + live fleet devices)
+            noc_initial_prompt = self.build_dynamic_noc_prompt()
             try:
                 audio_stream = io.BytesIO(payload.audio_bytes)
                 segments, info = self._whisper_model.transcribe(

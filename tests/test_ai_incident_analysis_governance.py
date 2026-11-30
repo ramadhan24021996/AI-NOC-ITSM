@@ -10,6 +10,7 @@ Verifies:
 """
 
 import asyncio
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -45,7 +46,7 @@ def test_ws_ia1_go_portal_rule6_and_nats_approval_contract():
         "DirectApproveTimeline must NEVER publish or broadcast incident.resolved before execution & verification"
     )
     assert '"approval.decision"' in direct_approve_block
-    assert '"status":      "IN_PROGRESS"' in direct_approve_block
+    assert re.search(r'"status":\s+"IN_PROGRESS"', direct_approve_block)
 
     # 3. ApproveMitigation & RejectMitigation publish approval.decision with approvedIncidentID / rejectedIncidentID
     approve_mit_block = incident_go.split("func (h *Handler) ApproveMitigation")[1].split(

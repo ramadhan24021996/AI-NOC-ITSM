@@ -22,7 +22,7 @@ import json
 import logging
 import os
 
-import nats
+from shared.nats_helper import connect_nats_with_retry, mask_nats_url
 
 logger = logging.getLogger("AI_HEALTH_MONITOR")
 
@@ -35,19 +35,23 @@ DB_PASS  = os.getenv("DB_PASSWORD", "")
 
 
 def _get_db():
-    import psycopg2
-    return psycopg2.connect(
-        host=DB_HOST, port=DB_PORT, database=DB_NAME,
-        user=DB_USER, password=DB_PASS
-    )
+    try:
+        from shared.db_pool import get_db_connection
+        return get_db_connection()
+    except Exception:
+        import psycopg2
+        return psycopg2.connect(
+            host=DB_HOST, port=DB_PORT, database=DB_NAME,
+            user=DB_USER, password=DB_PASS, connect_timeout=5
+        )
 
 
 async def handle_health_status(msg):
     """Worker runtime states from Redis."""
     try:
         from runtime.ai_runtime_state import AIRuntimeRegistry
-        states = AIRuntimeRegistry.get_all_worker_states()
-        events = AIRuntimeRegistry.get_recent_events(limit=10)
+        states = await asyncio.to_thread(AIRuntimeRegistry.get_all_worker_states)
+        events = await asyncio.to_thread(lambda: AIRuntimeRegistry.get_recent_events(limit=10))
         await msg.respond(json.dumps({
             "status":  "ok",
             "workers": states,
@@ -59,13 +63,20 @@ async def handle_health_status(msg):
 
 async def handle_cognition_metrics(msg):
     """Meta-cognition statistics."""
-    try:
+    def _query():
         conn = _get_db()
-        from cognition.meta_cognition import MetaCognitionLayer
-        mc = MetaCognitionLayer(db_conn=conn)
-        metrics = mc.get_recent_metrics(limit=20)
-        hallucination_rate = mc.get_hallucination_rate(last_n_days=7)
-        conn.close()
+        try:
+            from cognition.meta_cognition import MetaCognitionLayer
+            mc = MetaCognitionLayer(db_conn=conn)
+            metrics = mc.get_recent_metrics(limit=20)
+            hallucination_rate = mc.get_hallucination_rate(last_n_days=7)
+            return metrics, hallucination_rate
+        finally:
+            if conn:
+                conn.close()
+
+    try:
+        metrics, hallucination_rate = await asyncio.to_thread(_query)
         await msg.respond(json.dumps({
             "status":           "ok",
             "recent":           metrics,
@@ -77,13 +88,20 @@ async def handle_cognition_metrics(msg):
 
 async def handle_knowledge_health(msg):
     """Knowledge freshness and gap report."""
-    try:
+    def _query():
         conn = _get_db()
-        from knowledge.knowledge_fabric import KnowledgeFabric
-        fabric = KnowledgeFabric(db_conn=conn)
-        freshness = fabric.get_freshness_report()
-        gaps = fabric.find_knowledge_gaps()
-        conn.close()
+        try:
+            from knowledge.knowledge_fabric import KnowledgeFabric
+            fabric = KnowledgeFabric(db_conn=conn)
+            freshness = fabric.get_freshness_report()
+            gaps = fabric.find_knowledge_gaps()
+            return freshness, gaps
+        finally:
+            if conn:
+                conn.close()
+
+    try:
+        freshness, gaps = await asyncio.to_thread(_query)
         await msg.respond(json.dumps({
             "status":   "ok",
             "freshness": freshness,
@@ -95,12 +113,18 @@ async def handle_knowledge_health(msg):
 
 async def handle_evolution_proposals(msg):
     """Pending evolution proposals."""
-    try:
+    def _query():
         conn = _get_db()
-        from evolution.evolution_engine import EvolutionEngine
-        engine = EvolutionEngine(db_conn=conn)
-        proposals = engine.get_pending_proposals()
-        conn.close()
+        try:
+            from evolution.evolution_engine import EvolutionEngine
+            engine = EvolutionEngine(db_conn=conn)
+            return engine.get_pending_proposals()
+        finally:
+            if conn:
+                conn.close()
+
+    try:
+        proposals = await asyncio.to_thread(_query)
         await msg.respond(json.dumps({
             "status":    "ok",
             "proposals": proposals,
@@ -111,12 +135,18 @@ async def handle_evolution_proposals(msg):
 
 async def handle_goals(msg):
     """Active AI goals and progress."""
-    try:
+    def _query():
         conn = _get_db()
-        from planning.goal_engine import GoalEngine
-        ge = GoalEngine(db_conn=conn)
-        goals = ge.get_active_goals()
-        conn.close()
+        try:
+            from planning.goal_engine import GoalEngine
+            ge = GoalEngine(db_conn=conn)
+            return ge.get_active_goals()
+        finally:
+            if conn:
+                conn.close()
+
+    try:
+        goals = await asyncio.to_thread(_query)
         await msg.respond(json.dumps({
             "status": "ok",
             "goals":  goals,
@@ -127,12 +157,18 @@ async def handle_goals(msg):
 
 async def handle_world_summary(msg):
     """Infrastructure world model summary."""
-    try:
+    def _query():
         conn = _get_db()
-        from knowledge.world_model import WorldModel
-        wm = WorldModel(db_conn=conn)
-        summary = wm.get_infrastructure_summary()
-        conn.close()
+        try:
+            from knowledge.world_model import WorldModel
+            wm = WorldModel(db_conn=conn)
+            return wm.get_infrastructure_summary()
+        finally:
+            if conn:
+                conn.close()
+
+    try:
+        summary = await asyncio.to_thread(_query)
         await msg.respond(json.dumps({
             "status": "ok",
             "infrastructure": summary,
@@ -143,9 +179,13 @@ async def handle_world_summary(msg):
 
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-    logger.info("[AI_HEALTH_MONITOR] Starting service, connecting to NATS at %s", NATS_URL)
+    logger.info("[AI_HEALTH_MONITOR] Starting service, connecting to NATS at %s", mask_nats_url(NATS_URL))
 
-    nc = await nats.connect(NATS_URL, max_reconnect_attempts=20, reconnect_time_wait=5)
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="AI_HEALTH_MONITOR",
+    )
 
     await nc.subscribe("ai.health.status",       cb=handle_health_status)
     await nc.subscribe("ai.health.cognition",    cb=handle_cognition_metrics)

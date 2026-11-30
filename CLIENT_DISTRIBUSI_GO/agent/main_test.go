@@ -161,3 +161,21 @@ func TestTargetIPAndScheduledTaskValidation(t *testing.T) {
 		t.Errorf("isAllowedScheduledTaskName allowlist failed")
 	}
 }
+
+func TestVerifyAndStageOTA_RejectsUnsignedOrHTTP(t *testing.T) {
+	if _, err := verifyAndStageOTA(map[string]interface{}{
+		"download_url": "https://10.20.0.1/api/fleet/ota/download?platform=windows",
+		"sha256":       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"version":      "v2.1.1-Go",
+	}, "/tmp/agent.exe"); err == nil {
+		t.Fatalf("SECURITY REGRESSION: unsigned OTA update without ECDSA signature succeeded")
+	}
+	if _, err := verifyAndStageOTA(map[string]interface{}{
+		"download_url": "http://10.20.0.1/api/fleet/ota/download?platform=windows",
+		"sha256":       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"signature":    "ZmFrZQ==",
+		"version":      "v2.1.1-Go",
+	}, "/tmp/agent.exe"); err == nil {
+		t.Fatalf("SECURITY REGRESSION: plaintext HTTP / invalid key OTA succeeded")
+	}
+}

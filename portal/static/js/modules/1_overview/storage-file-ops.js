@@ -98,6 +98,10 @@ var StorageFileOps = {
 };
 
   window.StorageFileOps = StorageFileOps;
+  window.Panels = window.Panels || {};
+  window.Panels.ai_file_editor = {
+    saveFile() { return StorageFileOps.save(); }
+  };
   window.Modules = window.Modules || {};
   window.Modules["1_overview"] = window.Modules["1_overview"] || {};
   window.Modules["1_overview"]["storage-file-ops"] = StorageFileOps;

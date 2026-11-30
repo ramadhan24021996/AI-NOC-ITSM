@@ -59,7 +59,7 @@ class GoalEngine:
             logger.error("[GOAL_ENGINE] Failed to fetch goals: %s", e)
             return self._default_goals()
 
-    def evaluate_alignment(self, action: str, confidence: float, risk: str) -> float:
+    def evaluate_alignment(self, action: Optional[str], confidence: Optional[float], risk: Optional[str]) -> float:
         """
         Score how well a proposed action aligns with current goals.
         Returns 0.0 (misaligned) to 1.0 (perfectly aligned).
@@ -69,18 +69,25 @@ class GoalEngine:
             return 0.5  # neutral
 
         score = 0.5
-        action_lower = action.lower()
+        action_lower = str(action or "").lower()
+        try:
+            conf_pct = float(confidence if confidence is not None else 0.0)
+            if 0.0 < conf_pct <= 1.0:
+                conf_pct *= 100.0
+        except (TypeError, ValueError):
+            conf_pct = 0.0
+        risk_upper = str(risk or "MEDIUM").upper()
 
         # Reward availability-related actions
         if any(kw in action_lower for kw in ("restart", "recover", "restore", "rollback")):
             score += 0.2
 
         # Penalize low confidence (hurts MTTR goal)
-        if confidence < 50.0:
+        if conf_pct < 50.0:
             score -= 0.2
 
         # Penalize HIGH risk actions (hurts availability goal)
-        if risk.upper() in ("HIGH", "CRITICAL"):
+        if risk_upper in ("HIGH", "CRITICAL"):
             score -= 0.1
 
         return max(0.0, min(1.0, score))

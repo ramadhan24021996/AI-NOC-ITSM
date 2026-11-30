@@ -132,32 +132,45 @@ class AISafetyLayer:
         except Exception as e:
             logger.warning(f"[SAFETY LAYER] Failed to compute blast radius: {e}. Defaulting to 1.")
             
-        # 3. Contextual Data Fetch (Severity & Trust Score & Site Criticality)
-        severity = "LOW"
-        trust_score = 100.0
-        site_criticality = "MEDIUM"
-        
+        # 3. Contextual Data Fetch (Severity & Trust Score & Site Criticality) — Fail-Closed defaults
+        severity = "HIGH"
+        trust_score = 0.0
+        site_criticality = "HIGH"
+
         if self.db:
             try:
                 with self.db.cursor() as cur:
-                    cur.execute("SELECT severity, site_id FROM fleet_incidents WHERE incident_id = %s", (incident_id,))
-                    row = cur.fetchone()
-                    if row:
-                        severity = row[0]
-                        site_id = row[1]
-                        
-                        # Get site criticality
-                        cur.execute("SELECT criticality FROM fleet_sites WHERE site_id = %s", (site_id,))
-                        s_row = cur.fetchone()
-                        if s_row and s_row[0]:
-                            site_criticality = s_row[0]
-                        
-                    cur.execute("SELECT trust_score FROM agent_trust_scores WHERE agent_name = %s", (device_id,))
+                    if isinstance(incident_id, int) or (isinstance(incident_id, str) and str(incident_id).isdigit()):
+                        cur.execute("SELECT severity, site_id FROM fleet_incidents WHERE incident_id = %s", (int(incident_id),))
+                        row = cur.fetchone()
+                        if row:
+                            severity = row[0] or "HIGH"
+                            site_id = row[1]
+
+                            if site_id:
+                                cur.execute("SELECT criticality FROM fleet_sites WHERE site_id = %s", (site_id,))
+                                s_row = cur.fetchone()
+                                if s_row and s_row[0]:
+                                    site_criticality = s_row[0]
+
+                    cur.execute(
+                        """
+                        SELECT trust_score, COALESCE(spoof_detection_flag, FALSE),
+                               COALESCE(telemetry_integrity_score, 100.0)
+                        FROM agent_trust_scores WHERE agent_name = %s
+                        """,
+                        (device_id,)
+                    )
                     t_row = cur.fetchone()
                     if t_row:
-                        trust_score = float(t_row[0])
+                        raw_ts, spoof_flag, integ_score = float(t_row[0]), bool(t_row[1]), float(t_row[2])
+                        trust_score = 0.0 if (spoof_flag or integ_score < 60.0) else raw_ts
             except Exception as e:
-                logger.warning(f"[SAFETY LAYER] DB error fetching contextual data: {e}")
+                logger.warning(f"[SAFETY LAYER] DB error fetching contextual data (fail-closed): {e}")
+                try:
+                    self.db.rollback()
+                except Exception:
+                    pass
                 
         # 3. Risk Analyzer (v2) - Requires context
         safety_context = {

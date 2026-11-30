@@ -474,11 +474,15 @@ func (h *Handler) AICommand(c *gin.Context) {
 	cmdLower := strings.ToLower(cmd)
 	var responseText string
 
-	// Handle incident verification request (e.g. from portal.html verifyAndSolve)
+	// Handle incident verification request only for authenticated portal sessions
 	if strings.Contains(cmdLower, "verifikasi") && strings.Contains(cmdLower, "insiden") {
+		actor := strings.TrimSpace(c.GetString("username"))
+		if actor == "" {
+			actor = strings.TrimSpace(c.GetString("user"))
+		}
 		var incID int
 		fmt.Sscanf(cmd, "Tolong verifikasi perbaikan untuk insiden %d", &incID)
-		if incID > 0 && h.db != nil {
+		if actor != "" && incID > 0 && h.db != nil {
 			var incStatus string
 			h.db.Raw(`SELECT status FROM incidents WHERE id = ? OR incident_id = ? LIMIT 1`, incID, incID).Scan(&incStatus)
 			if incStatus == "RESOLVED" || incStatus == "SOLVED" || incStatus == "CLOSED" {
@@ -488,6 +492,8 @@ func (h *Handler) AICommand(c *gin.Context) {
 			} else {
 				responseText = fmt.Sprintf("🔍 **STATUS VERIFIKASI**: Insiden #%d tidak ditemukan di database atau telah diarsip.", incID)
 			}
+		} else if actor == "" {
+			responseText = "🔒 **AUTENTIKASI DIBUTUHKAN**: Silakan login ke dashboard NOC untuk memeriksa status detail insiden."
 		} else {
 			responseText = "🔍 **VERIFIKASI SISTEM**: Sinyal telemetri perangkat telah diperiksa. Metrik CPU, RAM, dan konektivitas jaringan saat ini dalam batas normal."
 		}

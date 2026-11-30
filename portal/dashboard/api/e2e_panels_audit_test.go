@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"go_incident_analysis/portal/dashboard/auth"
 	"go_incident_analysis/portal/dashboard/incident"
 )
 
@@ -15,9 +16,16 @@ func TestE2E_AllPanelsEndpoints(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	h := NewHandler(nil, nil, nil, ".", "")
 	incH := incident.NewHandler(nil, nil, nil, ".")
+	authH := auth.NewHandler(nil, nil)
 	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("user", "superadmin")
+		c.Set("role", "superadmin")
+		c.Next()
+	})
 	h.RegisterRoutes(r)
 	incH.RegisterRoutes(r)
+	authH.RegisterRoutes(r)
 
 	tests := []struct {
 		name       string
@@ -49,7 +57,9 @@ func TestE2E_AllPanelsEndpoints(t *testing.T) {
 		{"P-21 Fleet Config", "GET", "/api/fleet/config/global", http.StatusOK, ""},
 		{"P-22 SLA Compliance", "GET", "/api/governance/sla_compliance", http.StatusOK, ""},
 		{"P-23 DPO Stats", "GET", "/api/feedback/stats", http.StatusOK, ""},
-		{"P-24 RBAC Roles", "GET", "/api/rbac/role_templates", http.StatusOK, ""},
+		{"P-24 RBAC Policies", "GET", "/api/rbac/policies", http.StatusOK, ""},
+		{"P-24b RBAC Roles", "GET", "/api/rbac/roles", http.StatusOK, ""},
+		{"P-24c Dashboard Layout", "GET", "/api/dashboard/layout", http.StatusOK, "layout"},
 		{"P-25 Causal DAG", "GET", "/api/causal_dag/1", http.StatusOK, ""},
 		{"P-26 System Monitoring", "GET", "/api/host_metrics", http.StatusOK, ""},
 		{"P-27 AI Status Submodule", "GET", "/api/ai_status", http.StatusOK, ""},
@@ -77,5 +87,37 @@ func TestE2E_AllPanelsEndpoints(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAPIHandler_RemovedLegacyInsecureRBACRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewHandler(nil, nil, nil, ".", "")
+	r := gin.New()
+	h.RegisterRoutes(r)
+
+	legacyRoutes := []struct {
+		method string
+		path   string
+	}{
+		{"POST", "/api/rbac/policies/save"},
+		{"POST", "/api/rbac/users/save"},
+		{"DELETE", "/api/rbac/users/delete/testuser"},
+		{"GET", "/api/rbac/role_templates"},
+		{"POST", "/api/rbac/role_templates"},
+		{"POST", "/api/rbac/role_templates/save"},
+		{"GET", "/api/rbac/overrides"},
+		{"DELETE", "/api/rbac/overrides/testuser"},
+		{"DELETE", "/api/rbac/overrides/delete/testuser"},
+		{"POST", "/api/rbac/session_policies/save"},
+	}
+
+	for _, lr := range legacyRoutes {
+		req, _ := http.NewRequest(lr.method, lr.path, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("legacy insecure route %s %s expected 404 (removed), got %d", lr.method, lr.path, w.Code)
+		}
 	}
 }

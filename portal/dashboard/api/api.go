@@ -176,6 +176,10 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	r.GET("/api/ai/knowledge/list", h.ListKnowledgeBase)
 	r.POST("/api/ai/knowledge/search", h.SearchKnowledgeBase)
 	r.POST("/api/ai/knowledge/import", h.ImportKnowledgeBase)
+	r.GET("/api/knowledge/rag/status", h.GetKnowledgeRAGStatus)
+	r.GET("/api/knowledge/rag/search", h.SearchKnowledgeRAG)
+	r.POST("/api/knowledge/rag/search", h.SearchKnowledgeRAG)
+	r.POST("/api/knowledge/obsidian/sync", h.SyncMultiSourceKnowledge)
 
 	// ── Dedicated n8n Workflow Integration Endpoints ─────────────────────────
 	r.POST("/api/n8n/trigger", h.TriggerN8NWorkflow)
@@ -183,20 +187,9 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 	r.POST("/api/n8n/publish_postmortem", h.PublishPostMortemV42)
 	r.GET("/api/n8n/health", h.GetN8NHealth)
 
-	// ── RBAC Sub-Tabs Endpoints (Superadmin Full Control) ──
-	r.POST("/api/rbac/policies/save", h.SaveRBACPolicies)
-
-	r.POST("/api/rbac/users/save", h.SaveRBACUser)
-	r.DELETE("/api/rbac/users/delete/:username", h.DeleteRBACUser)
-
-	r.GET("/api/rbac/role_templates", h.GetRoleTemplates)
-	r.POST("/api/rbac/role_templates", h.SaveRoleTemplate)
-	r.POST("/api/rbac/role_templates/save", h.SaveRoleTemplate)
-
-	r.GET("/api/rbac/overrides", h.GetRBACOverrides)
-	r.DELETE("/api/rbac/overrides/:username", h.DeleteRBACOverride)
-	r.DELETE("/api/rbac/overrides/delete/:username", h.DeleteRBACOverride)
-	r.POST("/api/rbac/session_policies/save", h.SaveSessionPolicy)
+	// ── RBAC & Dashboard Layout routes are canonically registered in auth.Handler ──
+	// Legacy duplicate/unauthenticated RBAC routes previously registered here were
+	// removed to enforce fail-closed authentication, role authorization, and schema safety.
 
 	// ── AI File System (Storage Panel) ──
 	r.GET("/api/ai_file/read", h.GetAIFile)

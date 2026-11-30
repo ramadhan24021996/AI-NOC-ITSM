@@ -121,7 +121,7 @@ class ConversationalLLMEngine:
     _OPENAI_PROVIDERS = [
         ("groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
         ("mistral", "https://api.mistral.ai/v1/chat/completions", "mistral-small-latest"),
-        ("openrouter", "https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct:free"),
+        ("openrouter", "https://openrouter.ai/api/v1/chat/completions", "openrouter/free"),
         ("deepseek", "https://api.deepseek.com/v1/chat/completions", "deepseek-chat"),
     ]
 

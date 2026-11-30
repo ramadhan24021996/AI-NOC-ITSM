@@ -30,7 +30,7 @@ Complete P1-P19 Feature Matrix:
 from SERVER.jarvis.interfaces.presentation_dtos import (
     ConversationContextDTO, DecisionTraceSummaryDTO, VoiceAudioPayloadDTO
 )
-from SERVER.jarvis.sessions.session_manager import SessionManager
+from SERVER.jarvis.session.session_manager import SessionManager
 from SERVER.jarvis.personas.persona_registry import PersonaRegistry, PersonaConfig
 from SERVER.jarvis.prompt.prompt_template_manager import PresentationPromptManager
 from SERVER.jarvis.conversation.conversation_manager import ConversationManager, ConversationTurn

@@ -31,22 +31,28 @@ class JarvisVoiceDuplexSession:
         self.interrupt_event = threading.Event()
         self._lock = threading.Lock()
         self._current_speech_task: Optional[threading.Thread] = None
+        self._generation_id: int = 0
+
+    def _is_cancelled(self, my_gen: int) -> bool:
+        return self.interrupt_event.is_set() or self._generation_id != my_gen
 
     def trigger_barge_in(self, emit_func: Callable[[Dict[str, Any]], None]):
         """Triggers immediate barge-in interruption.
 
-        Cancels active TTS/LLM streaming and resets state to LISTENING.
-        Note: self.interrupt_event remains set so the active worker thread observes it and aborts;
-        process_text_query_stream() clears it when the next query starts.
+        Cancels active TTS/LLM streaming by advancing generation_id and setting interrupt_event,
+        then resets state to LISTENING so a new utterance can proceed immediately without stale chunk leakage.
         """
         with self._lock:
+            self._generation_id += 1
+            cur_gen = self._generation_id
             self.interrupt_event.set()
             if self.state in ["SPEAKING", "THINKING"]:
-                logger.info(f"[DuplexSession:{self.session_id}] ⚡ BARGE-IN TRIGGERED! Interrupting current response.")
+                logger.info(f"[DuplexSession:{self.session_id}] ⚡ BARGE-IN TRIGGERED (gen={cur_gen})! Interrupting current response.")
                 self.state = "INTERRUPTED"
                 emit_func({
                     "avatar_state": "INTERRUPTED",
                     "event": "barge_in_ack",
+                    "generation_id": cur_gen,
                     "session_id": self.session_id,
                     "timestamp": time.time(),
                 })
@@ -60,10 +66,10 @@ class JarvisVoiceDuplexSession:
                     )
                 except Exception as _bi_err:
                     logger.debug(f"[DuplexSession:{self.session_id}] Barge-in profile update skipped: {_bi_err}")
-                # Reset state back to LISTENING for next input (keep interrupt_event set for active worker)
+                # Reset state back to LISTENING for next input
                 self.state = "LISTENING"
             else:
-                logger.debug(f"[DuplexSession:{self.session_id}] Barge-in received while in state '{self.state}' (interrupt_event armed).")
+                logger.debug(f"[DuplexSession:{self.session_id}] Barge-in received while in state '{self.state}' (gen={cur_gen}).")
 
     def process_text_query_stream(
         self,
@@ -71,13 +77,16 @@ class JarvisVoiceDuplexSession:
         runtime: Any,
         emit_func: Callable[[Dict[str, Any]], None]
     ):
-        """Executes full pipeline and streams TTS chunks back via emit_func."""
+        """Executes full pipeline and streams TTS chunks back via emit_func with generation-guarded barge-in."""
         with self._lock:
+            self._generation_id += 1
+            my_gen = self._generation_id
             self.state = "THINKING"
             self.interrupt_event.clear()
 
         emit_func({
             "avatar_state": "THINKING",
+            "generation_id": my_gen,
             "session_id": self.session_id,
             "timestamp": time.time(),
         })
@@ -86,8 +95,8 @@ class JarvisVoiceDuplexSession:
 
         try:
             # Check interruption before calling LLM
-            if self.interrupt_event.is_set():
-                logger.info(f"[DuplexSession:{self.session_id}] Aborted before LLM query due to barge-in.")
+            if self._is_cancelled(my_gen):
+                logger.info(f"[DuplexSession:{self.session_id}] Aborted before LLM query due to barge-in (gen={my_gen}).")
                 return
 
             # Build VoiceAudioPayloadDTO for the correct process_voice_query(session_id, dto) signature
@@ -139,12 +148,14 @@ class JarvisVoiceDuplexSession:
             intent = result.get("intent", "UNKNOWN")
             intent_confidence = result.get("intent_confidence", 0.0)
 
-            if self.interrupt_event.is_set():
-                logger.info(f"[DuplexSession:{self.session_id}] Aborted after LLM query due to barge-in.")
+            if self._is_cancelled(my_gen):
+                logger.info(f"[DuplexSession:{self.session_id}] Aborted after LLM query due to barge-in (gen={my_gen}).")
                 return
 
             # Transition to SPEAKING
             with self._lock:
+                if self._generation_id != my_gen:
+                    return
                 self.state = "SPEAKING"
 
             emit_func({
@@ -153,6 +164,7 @@ class JarvisVoiceDuplexSession:
                 "spoken_text": spoken_text,
                 "intent": intent,
                 "intent_confidence": intent_confidence,
+                "generation_id": my_gen,
                 "session_id": self.session_id,
                 "timestamp": time.time(),
             })
@@ -161,7 +173,7 @@ class JarvisVoiceDuplexSession:
             # otherwise stream clause-by-clause via tts_provider [WS-J2 / WS-J3]
             pre_audio_bytes = result.get("audio_bytes")
             tts_provider = getattr(runtime, "tts_provider", None) or getattr(getattr(runtime, "tts_service", None), "provider", None)
-            if pre_audio_bytes and not self.interrupt_event.is_set():
+            if pre_audio_bytes and not self._is_cancelled(my_gen):
                 audio_b64 = base64.b64encode(pre_audio_bytes).decode("utf-8")
                 audio_fmt = result.get("audio_mime", "audio/mp3").replace("audio/", "")
                 emit_func({
@@ -169,14 +181,15 @@ class JarvisVoiceDuplexSession:
                     "audio_chunk_b64": audio_b64,
                     "audio_format": audio_fmt,
                     "text_chunk": spoken_text,
+                    "generation_id": my_gen,
                     "session_id": self.session_id,
                     "timestamp": time.time(),
                 })
             elif tts_provider and hasattr(tts_provider, "synthesize_stream_generator"):
                 chunks = tts_provider.synthesize_stream_generator(spoken_text)
                 for chunk in chunks:
-                    if self.interrupt_event.is_set():
-                        logger.info(f"[DuplexSession:{self.session_id}] Barge-in mid-TTS stream. Stopping audio emission.")
+                    if self._is_cancelled(my_gen):
+                        logger.info(f"[DuplexSession:{self.session_id}] Barge-in mid-TTS stream (gen={my_gen}). Stopping audio emission.")
                         break
 
                     audio_b64 = base64.b64encode(chunk.audio_bytes).decode("utf-8") if chunk.audio_bytes else ""
@@ -186,17 +199,19 @@ class JarvisVoiceDuplexSession:
                         "audio_format": chunk.audio_format,
                         "sample_rate": chunk.sample_rate,
                         "text_chunk": chunk.text_caption,
+                        "generation_id": my_gen,
                         "session_id": self.session_id,
                         "timestamp": time.time(),
                     })
             else:
                 # Fallback to single payload synthesis
                 audio_b64 = result.get("audio_b64", "")
-                if not self.interrupt_event.is_set() and audio_b64:
+                if not self._is_cancelled(my_gen) and audio_b64:
                     emit_func({
                         "avatar_state": "SPEAKING",
                         "audio_chunk_b64": audio_b64,
                         "audio_format": result.get("audio_format", "mp3"),
+                        "generation_id": my_gen,
                         "session_id": self.session_id,
                         "timestamp": time.time(),
                     })
@@ -206,17 +221,23 @@ class JarvisVoiceDuplexSession:
             emit_func({
                 "avatar_state": "ERROR",
                 "error": str(e),
+                "generation_id": my_gen,
                 "session_id": self.session_id,
                 "timestamp": time.time(),
             })
 
         finally:
+            should_emit_idle = False
             with self._lock:
-                self.state = "LISTENING"
-            latency_ms = (time.time() - t0) * 1000
-            emit_func({
-                "avatar_state": "IDLE",
-                "latency_ms": latency_ms,
-                "session_id": self.session_id,
-                "timestamp": time.time(),
-            })
+                if self._generation_id == my_gen:
+                    self.state = "LISTENING"
+                    should_emit_idle = True
+            if should_emit_idle:
+                latency_ms = (time.time() - t0) * 1000
+                emit_func({
+                    "avatar_state": "IDLE",
+                    "latency_ms": latency_ms,
+                    "generation_id": my_gen,
+                    "session_id": self.session_id,
+                    "timestamp": time.time(),
+                })

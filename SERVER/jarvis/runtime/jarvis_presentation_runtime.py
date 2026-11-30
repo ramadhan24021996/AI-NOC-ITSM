@@ -45,7 +45,7 @@ from SERVER.jarvis.runtime.intent_action_handler import IntentActionHandlerMixin
 from SERVER.jarvis.runtime.intent_chat_handler import IntentChatHandlerMixin
 from SERVER.jarvis.runtime.intent_query_handler import IntentQueryHandlerMixin
 from SERVER.jarvis.runtime.startup_reporter import JarvisStartupReporter
-from SERVER.jarvis.sessions.session_manager import SessionManager
+from SERVER.jarvis.session.session_manager import SessionManager
 from SERVER.jarvis.voice.stt_service import STTService
 from SERVER.jarvis.voice.tts_service import TTSService
 from SERVER.jarvis.voice.wake_word_detector import WakeWordDetector
@@ -204,8 +204,14 @@ class JarvisPresentationRuntime(
             try:
                 from SERVER.jarvis.memory.episodic_memory import get_episodic_memory
                 self.__episodic_memory = get_episodic_memory()
-                logger.info("[JarvisRuntime] ✅ Episodic Memory connected (lazy, %d devices).",
-                            len(self.__episodic_memory._devices))
+                try:
+                    self.__episodic_memory.sync_from_noc_bridge(self.noc_bridge)
+                except Exception as sync_err:
+                    logger.debug("[JarvisRuntime] Episodic Memory NOC sync non-fatal: %s", sync_err)
+                logger.info("[JarvisRuntime] ✅ Episodic Memory connected (lazy, %d devices, %d operators, %d facts).",
+                            len(self.__episodic_memory._devices),
+                            len(self.__episodic_memory._operators),
+                            len(self.__episodic_memory._facts))
             except Exception as e:
                 logger.warning("[JarvisRuntime] Episodic Memory not available: %s", e)
                 self.__episodic_memory = None

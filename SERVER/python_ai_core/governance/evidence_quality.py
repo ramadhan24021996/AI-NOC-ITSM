@@ -59,12 +59,19 @@ class EvidenceQualityEngine:
         if metrics_score == 0: missing.append("Host metrics unavailable.")
         
         try:
+            # Persist canonical 0.0-1.0 fraction scores consistent with Sprint O & Go readers
             with self.conn.cursor() as cur:
                 cur.execute("""
                     INSERT INTO ai_evidence_quality (
                         incident_id, metrics_score, logs_score, topology_score, overall_score
                     ) VALUES (%s, %s, %s, %s, %s)
-                """, (incident_id, metrics_score, logs_score, topology_score, overall_score))
+                """, (
+                    str(incident_id),
+                    round(metrics_score / 100.0, 4),
+                    round(logs_score / 100.0, 4),
+                    round(topology_score / 100.0, 4),
+                    round(overall_score / 100.0, 4),
+                ))
             self.conn.commit()
         except Exception as e:
             logger.error(f"Failed to record evidence score: {e}")

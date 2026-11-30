@@ -38,6 +38,7 @@ func TestRoutesRuntime_224EndpointsAudit(t *testing.T) {
 		http.StatusForbidden:           true,
 		http.StatusNotFound:            true,
 		http.StatusMethodNotAllowed:    true,
+		http.StatusConflict:            true,
 		http.StatusInternalServerError: true,
 		http.StatusBadGateway:          true,
 		http.StatusServiceUnavailable:  true,

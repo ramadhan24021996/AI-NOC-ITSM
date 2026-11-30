@@ -94,7 +94,8 @@ class TestE2EIncidentLifecycle(unittest.TestCase):
         }
         code, data = router._handle_execute_remediation(rem_body)
         self.assertEqual(code, 200)
-        self.assertEqual(data.get("status"), "REMEDIATION_EXECUTED")
+        self.assertEqual(data.get("status"), "PENDING_VERIFICATION")
+        self.assertFalse(data.get("health_verified"))
         print(f"[E2E STEP 3] ✔ Remediation Execution Gate Passed: Status={data.get('status')}")
 
     def test_04_jarvis_voice_command_intent_translation(self):

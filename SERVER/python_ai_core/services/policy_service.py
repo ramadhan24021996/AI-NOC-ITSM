@@ -3,28 +3,17 @@ import json
 import logging
 import os
 import sys
-import nats
-import psycopg2
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from engines.policy_engine import PolicyEngine
+from shared import db_pool
+from shared.nats_helper import connect_nats_with_retry
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("POLICY_SERVICE")
 
-import re
-from shared import db_pool
-
 NATS_URL = os.environ.get("NATS_URL", "nats://nats:4222")
-_SAFE_NATS_URL = re.sub(r"://[^@]+@", "://***@", NATS_URL)
-
-# Database connection credentials
-DB_HOST = os.environ.get("DB_HOST", "postgres")
-DB_PORT = os.environ.get("DB_PORT", "5432")
-DB_NAME = os.environ.get("DB_NAME", "osi_system")
-DB_USER = os.environ.get("DB_USER", "postgres")
-DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
 
 def get_db_conn():
     try:
@@ -33,42 +22,50 @@ def get_db_conn():
         logger.error(f"Failed to connect to database in policy service: {e}")
         return None
 
+def _evaluate_sync(engine: PolicyEngine, data: dict) -> str:
+    conn = get_db_conn()
+    try:
+        return engine.evaluate_policy(
+            conn=conn,
+            confidence=data.get("confidence"),
+            risk=data.get("risk"),
+            severity=data.get("severity"),
+            action_type=data.get("action_type", ""),
+            incident_id=data.get("incident_id"),
+            trust_score=data.get("trust_score"),
+            blast_radius=data.get("blast_radius"),
+            site_criticality=data.get("site_criticality"),
+            agent_name=data.get("agent_name"),
+        )
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
 async def main():
-    nc = await nats.connect(NATS_URL)
-    logger.info(f"Connected to NATS at {_SAFE_NATS_URL}.")
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="POLICY_SERVICE",
+    )
 
     engine = PolicyEngine()
 
     async def request_handler(msg):
-        subject = msg.subject
         reply = msg.reply
-        conn = get_db_conn()
         try:
             data = json.loads(msg.data.decode())
             logger.info(f"Processing policy evaluation for incident ID: {data.get('incident_id')}")
-            
-            # invoke engine
-            effect = engine.evaluate_policy(
-                conn=conn,
-                confidence=data.get("confidence"),
-                risk=data.get("risk"),
-                severity=data.get("severity"),
-                action_type=data.get("action_type", ""),
-                incident_id=data.get("incident_id"),
-                trust_score=data.get("trust_score"),
-                blast_radius=data.get("blast_radius"),
-                site_criticality=data.get("site_criticality"),
-                agent_name=data.get("agent_name")
-            )
+            effect = await asyncio.to_thread(_evaluate_sync, engine, data)
             response = {"status": "success", "effect": effect}
         except Exception as e:
             logger.error(f"Error processing policy request: {e}")
             response = {"status": "error", "error": str(e)}
-        finally:
-            if conn:
-                conn.close()
 
-        await nc.publish(reply, json.dumps(response).encode())
+        if reply:
+            await nc.publish(reply, json.dumps(response).encode())
 
     # Subscribe to target subject with queue group
     await nc.subscribe("ai.engine.policy", queue="policy-service-group", cb=request_handler)

@@ -131,6 +131,25 @@ async def run_background_verification(nc, incident_id, validated_action_name, pc
     
     bg_logger.info(f"[VERIFY BG] Computed Dynamic Success Criteria: {expected_outcome}")
 
+    verification_timeout_sec = None
+    if rag and rag.conn:
+        try:
+            with rag.conn.cursor() as cur:
+                cur.execute(
+                    "SELECT constraint_value FROM ai_execution_constraints WHERE constraint_key = 'verification_timeout_sec'"
+                )
+                row = cur.fetchone()
+                if row and row[0]:
+                    parsed_to = int(row[0])
+                    if parsed_to >= 5:
+                        verification_timeout_sec = parsed_to
+        except Exception as cfg_err:
+            bg_logger.debug(f"[VERIFY BG] Unable to read verification_timeout_sec: {cfg_err}")
+            try:
+                rag.conn.rollback()
+            except Exception:
+                pass
+
     try:
         await apply_incident_transition(nc, rag.conn, incident_id, IncidentState.EXECUTING, IncidentState.VERIFYING, site_id_str, context={"action": validated_action_name})
         
@@ -140,7 +159,7 @@ async def run_background_verification(nc, incident_id, validated_action_name, pc
             action_name=validated_action_name,
             pc_name=pc_name,
             expected_outcome=expected_outcome,
-            timeout_seconds=30
+            timeout_seconds=verification_timeout_sec,
         )
 
         verification_result_dict = verification_result if isinstance(verification_result, dict) else {}

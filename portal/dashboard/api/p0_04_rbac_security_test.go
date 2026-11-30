@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func TestP04_ViewerForbiddenOnAllPrivilegedEndpoints(t *testing.T) {
@@ -126,5 +127,37 @@ func TestP04_PrinterDiagnosticTargetValidation(t *testing.T) {
 		if err := validatePrinterDiagnosticTarget(bad[0], bad[1]); err == nil {
 			t.Fatalf("SECURITY REGRESSION (P0-4): malicious target (%s, %s) accepted", bad[0], bad[1])
 		}
+	}
+}
+
+func TestP04_CleanupTelemetryAndMissingActorFailClosed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewHandler(nil, nil, nil, ".", "")
+
+	viewerRouter := gin.New()
+	viewerRouter.Use(func(c *gin.Context) {
+		c.Set("username", "readonly-user")
+		c.Set("user", "readonly-user")
+		c.Set("role", "viewer")
+		c.Next()
+	})
+	viewerRouter.POST("/api/admin/cleanup_telemetry", h.CleanupTelemetryData)
+	reqViewer := httptest.NewRequest(http.MethodPost, "/api/admin/cleanup_telemetry", bytes.NewBufferString(`{"days":30}`))
+	reqViewer.Header.Set("Content-Type", "application/json")
+	wViewer := httptest.NewRecorder()
+	viewerRouter.ServeHTTP(wViewer, reqViewer)
+	if wViewer.Code != http.StatusForbidden {
+		t.Fatalf("SECURITY REGRESSION: CleanupTelemetryData allowed viewer role (status=%d)", wViewer.Code)
+	}
+
+	hWithDB := &Handler{db: &gorm.DB{}}
+	noActorRouter := gin.New()
+	noActorRouter.POST("/api/fleet/ota/trigger", hWithDB.TriggerOTAUpdate)
+	reqNoActor := httptest.NewRequest(http.MethodPost, "/api/fleet/ota/trigger", bytes.NewBufferString(`{"device_name":"PC-01"}`))
+	reqNoActor.Header.Set("Content-Type", "application/json")
+	wNoActor := httptest.NewRecorder()
+	noActorRouter.ServeHTTP(wNoActor, reqNoActor)
+	if wNoActor.Code != http.StatusUnauthorized {
+		t.Fatalf("missing actor with non-nil DB returned %d, want 401", wNoActor.Code)
 	}
 }

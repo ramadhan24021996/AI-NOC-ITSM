@@ -75,29 +75,40 @@ Historical Context: {json.dumps(context)}
         }
 
 async def daemon():
-    import re
-    nc = await nats.connect(NATS_URL)
-    logger.info(f"Connected to NATS at {re.sub(r'://[^@]+@', '://***@', NATS_URL)} for Multi-Agent Debate.")
+    from shared.nats_helper import connect_nats_with_retry
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="MULTI_AGENT_DEBATE",
+    )
 
     domain_expert = AgentPersona(
         name="Domain Expert",
         system_prompt="You are a strict Domain Expert IT Operator. Your goal is to find the most technically accurate and precise remediation action. You prioritize exactness over speed."
     )
-    
+
     critic_agent = AgentPersona(
         name="Critic",
         system_prompt="You are an Adversarial Critic Agent. Your goal is to find edge cases, security risks, and potential blast radius damages in IT remediation. Always assume the worst case scenario. Rate risk_level strictly."
     )
 
     async def domain_expert_handler(msg):
-        req = json.loads(msg.data.decode())
-        result = await domain_expert.analyze(req["incident_details"], req.get("historical_context", []))
-        await nc.publish(msg.reply, json.dumps(result).encode())
-        
+        try:
+            req = json.loads(msg.data.decode())
+            result = await domain_expert.analyze(req.get("incident_details", {}), req.get("historical_context", []))
+        except Exception as e:
+            result = {"agent": "Domain Expert", "recommended_action": "unknown", "confidence": 0.0, "risk_level": "HIGH", "reasoning": f"Error: {e}"}
+        if msg.reply:
+            await nc.publish(msg.reply, json.dumps(result).encode())
+
     async def critic_handler(msg):
-        req = json.loads(msg.data.decode())
-        result = await critic_agent.analyze(req["incident_details"], req.get("historical_context", []))
-        await nc.publish(msg.reply, json.dumps(result).encode())
+        try:
+            req = json.loads(msg.data.decode())
+            result = await critic_agent.analyze(req.get("incident_details", {}), req.get("historical_context", []))
+        except Exception as e:
+            result = {"agent": "Critic", "recommended_action": "unknown", "confidence": 0.0, "risk_level": "HIGH", "reasoning": f"Error: {e}"}
+        if msg.reply:
+            await nc.publish(msg.reply, json.dumps(result).encode())
 
     async def debate_orchestrator(msg):
         try:
@@ -151,7 +162,8 @@ async def daemon():
             logger.error(f"Multi-Agent Debate failed: {e}")
             response = {"status": "error", "error": str(e)}
 
-        await nc.publish(msg.reply, json.dumps(response).encode())
+        if msg.reply:
+            await nc.publish(msg.reply, json.dumps(response).encode())
 
     # Subscribe agents
     await nc.subscribe("agent.domain_expert.analyze", queue="agent-expert-group", cb=domain_expert_handler)

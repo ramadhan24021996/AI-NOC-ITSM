@@ -181,10 +181,32 @@ func registerSprintORoutes(r *gin.Engine, db *gorm.DB) {
 			OverallScore  float64   `json:"overall_score"`
 			EvaluatedAt   time.Time `json:"evaluated_at"`
 		}
+		normFrac := func(v float64) float64 {
+			if v < 0 {
+				return 0
+			}
+			if v > 1.0 {
+				if v > 100.0 {
+					return 1.0
+				}
+				return v / 100.0
+			}
+			return v
+		}
 		var rows []Row
-		var avgScore float64
-		db.Raw("SELECT AVG(overall_score) FROM ai_evidence_quality").Scan(&avgScore)
-		db.Raw("SELECT incident_id, metrics_score, logs_score, topology_score, overall_score, evaluated_at FROM ai_evidence_quality ORDER BY evaluated_at DESC LIMIT 30").Scan(&rows)
+		db.Raw("SELECT incident_id, COALESCE(metrics_score, 0) AS metrics_score, COALESCE(logs_score, 0) AS logs_score, COALESCE(topology_score, 0) AS topology_score, COALESCE(overall_score, 0) AS overall_score, evaluated_at FROM ai_evidence_quality ORDER BY evaluated_at DESC LIMIT 30").Scan(&rows)
+		var sum float64
+		for i := range rows {
+			rows[i].MetricsScore = normFrac(rows[i].MetricsScore)
+			rows[i].LogsScore = normFrac(rows[i].LogsScore)
+			rows[i].TopologyScore = normFrac(rows[i].TopologyScore)
+			rows[i].OverallScore = normFrac(rows[i].OverallScore)
+			sum += rows[i].OverallScore
+		}
+		avgScore := 0.0
+		if len(rows) > 0 {
+			avgScore = sum / float64(len(rows))
+		}
 		c.JSON(http.StatusOK, gin.H{"avg_overall_score": avgScore, "records": rows})
 	})
 

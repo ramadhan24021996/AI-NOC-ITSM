@@ -234,6 +234,7 @@ class LLMRouter:
         self.urls = {
             "groq": config.get("groq", {}).get("api_url", "https://api.groq.com/openai/v1/chat/completions"),
             "deepseek": config.get("deepseek", {}).get("api_url", "https://api.deepseek.com/beta/chat/completions"),
+            "openrouter": config.get("openrouter", {}).get("api_url", "https://openrouter.ai/api/v1/chat/completions"),
         }
         
         # Identifikasi ketersediaan provider
@@ -241,7 +242,7 @@ class LLMRouter:
             "gemini": bool(provider_keys_map["gemini"]),
             "groq": bool(provider_keys_map["groq"]),
             "deepseek": bool(provider_keys_map["deepseek"]),
-            "openrouter": True,
+            "openrouter": bool(provider_keys_map["openrouter"]),
             "mistral": bool(provider_keys_map["mistral"]),
             "together": bool(provider_keys_map["together"]),
             "openai": bool(provider_keys_map["openai"]),
@@ -257,6 +258,7 @@ class LLMRouter:
                     "gemini": CircuitBreaker(failure_threshold=3, recovery_timeout_sec=30),
                     "groq": CircuitBreaker(failure_threshold=3, recovery_timeout_sec=30),
                     "deepseek": CircuitBreaker(failure_threshold=3, recovery_timeout_sec=30),
+                    "openrouter": CircuitBreaker(failure_threshold=3, recovery_timeout_sec=30),
                 }
             self.circuit_breakers = _SHARED_COGNITIVE["circuit_breakers"]
         
@@ -309,7 +311,14 @@ class LLMRouter:
     def execute_groq(self, prompt: str, model_name: str = "llama-3.1-8b-instant", timeout: int = 5000) -> dict:
         url = self.urls.get("groq", "https://api.groq.com/openai/v1/chat/completions")
         key = self.keys.get("groq", "")
-        return self._execute_openai_compatible("groq", url, key, model_name, prompt, timeout)
+        res = self._execute_openai_compatible("groq", url, key, model_name, prompt, timeout)
+        if res.get("status") != "SUCCESS" and "404" in str(res.get("error", "")):
+            for fallback_model in ("qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+                if fallback_model != model_name:
+                    res = self._execute_openai_compatible("groq", url, key, fallback_model, prompt, timeout)
+                    if res.get("status") == "SUCCESS":
+                        return res
+        return res
 
     def execute_deepseek(self, prompt: str, model_name: str = "deepseek-reasoner", timeout: int = 10000) -> dict:
         url = self.urls.get("deepseek", "https://api.deepseek.com/chat/completions")
@@ -323,7 +332,10 @@ class LLMRouter:
         if not api_key and provider != "local":
             return {"status": "FAILED", "error": f"{provider} Key not configured"}
             
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "OSI-AI-NOC/11.4",
+        }
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
             
@@ -396,7 +408,9 @@ class LLMRouter:
                 return await asyncio.wait_for(asyncio.to_thread(self._execute_gemini, model_name, prompt), timeout=latency_budget_ms/1000.0)
             except asyncio.TimeoutError:
                 return {"status": "FAILED", "error": "Timeout budget exceeded"}
-        elif provider in ["groq", "deepseek"]:
+        elif provider == "groq":
+            return await asyncio.to_thread(self.execute_groq, prompt, model_name, latency_budget_ms)
+        elif provider in ["deepseek", "openrouter"]:
             return await asyncio.to_thread(
                 self._execute_openai_compatible, 
                 provider, 
@@ -497,17 +511,20 @@ class LLMRouter:
                 {"provider": "gemini", "model": "gemini-3.1-flash-lite-preview"},
                 {"provider": "groq", "model": "llama-3.3-70b-versatile"},
                 {"provider": "deepseek", "model": "deepseek-reasoner"},
+                {"provider": "openrouter", "model": "openrouter/free"},
                 {"provider": "gemini", "model": "gemini-2.5-flash"},
             ]
         elif preferred_tier == "medium":
             return [
                 {"provider": "gemini", "model": "gemini-3.1-flash-lite-preview"},
                 {"provider": "groq", "model": "llama-3.1-8b-instant"},
+                {"provider": "openrouter", "model": "openrouter/free"},
                 {"provider": "deepseek", "model": "deepseek-chat"},
             ]
         else:
             return [
                 {"provider": "groq", "model": "llama-3.1-8b-instant"},
+                {"provider": "openrouter", "model": "openrouter/free"},
                 {"provider": "gemini", "model": "gemini-3.1-flash-lite-preview"},
             ]
 
@@ -663,6 +680,17 @@ class LLMRouter:
                 return str(res["response"]).strip()
         if self.availability.get("groq"):
             res = self.execute_groq(full_prompt, "llama-3.1-8b-instant")
+            if res.get("status") == "SUCCESS" and res.get("response"):
+                return str(res["response"]).strip()
+        if self.availability.get("openrouter"):
+            res = self._execute_openai_compatible(
+                "openrouter",
+                self.urls["openrouter"],
+                self.keys.get("openrouter", ""),
+                "openrouter/free",
+                full_prompt,
+                8000,
+            )
             if res.get("status") == "SUCCESS" and res.get("response"):
                 return str(res["response"]).strip()
         return None

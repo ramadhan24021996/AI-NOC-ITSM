@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/websocket"
 )
 
@@ -42,14 +43,30 @@ var (
 	proactiveAnnounceCooldowns = make(map[string]time.Time)
 )
 
-// getJarvisInternalBearerToken returns a non-empty internal service token for Go Portal -> Python JARVIS Voice Server calls.
+// getJarvisInternalBearerToken returns a dedicated internal service token from env
+// OR mints a short-lived signed HS256 service JWT using JWT_SECRET (never leaks the raw signing secret).
 func getJarvisInternalBearerToken() string {
-	for _, envKey := range []string{"JWT_SECRET_KEY", "JWT_SECRET", "OSI_SECURITY_KEY", "JARVIS_INTERNAL_TOKEN"} {
+	for _, envKey := range []string{"JARVIS_INTERNAL_TOKEN", "OSI_SECURITY_KEY"} {
 		if val := strings.TrimSpace(os.Getenv(envKey)); val != "" {
 			return val
 		}
 	}
-	return "osi-internal-portal-bridge-token"
+	for _, jwtEnv := range []string{"JWT_SECRET", "JWT_SECRET_KEY"} {
+		if secret := strings.TrimSpace(os.Getenv(jwtEnv)); secret != "" {
+			tok := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+				"sub":     "go-portal-proxy",
+				"user_id": "go-portal-proxy",
+				"role":    "admin",
+				"iss":     "osi-go-portal",
+				"iat":     time.Now().Unix(),
+				"exp":     time.Now().Add(60 * time.Second).Unix(),
+			})
+			if signed, err := tok.SignedString([]byte(secret)); err == nil {
+				return signed
+			}
+		}
+	}
+	return ""
 }
 
 // buildJarvisProxyHeaders constructs authenticated headers with operator identity & RBAC role.
@@ -59,8 +76,10 @@ func buildJarvisProxyHeaders(c *gin.Context) http.Header {
 	if c != nil {
 		if authHeader := strings.TrimSpace(c.GetHeader("Authorization")); authHeader != "" {
 			h.Set("Authorization", authHeader)
+		} else if internalTok := getJarvisInternalBearerToken(); internalTok != "" {
+			h.Set("Authorization", "Bearer "+internalTok)
 		} else {
-			h.Set("Authorization", "Bearer "+getJarvisInternalBearerToken())
+			log.Printf("[JARVIS-PROXY] WARN: No Authorization header or internal secret env var configured")
 		}
 		if sessionID := strings.TrimSpace(c.GetHeader("X-Session-ID")); sessionID != "" {
 			h.Set("X-Session-ID", sessionID)
@@ -75,8 +94,8 @@ func buildJarvisProxyHeaders(c *gin.Context) http.Header {
 		} else if hdrRole := strings.TrimSpace(c.GetHeader("X-Operator-Role")); hdrRole != "" {
 			h.Set("X-Operator-Role", hdrRole)
 		}
-	} else {
-		h.Set("Authorization", "Bearer "+getJarvisInternalBearerToken())
+	} else if internalTok := getJarvisInternalBearerToken(); internalTok != "" {
+		h.Set("Authorization", "Bearer "+internalTok)
 	}
 	return h
 }

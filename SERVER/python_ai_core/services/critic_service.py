@@ -3,34 +3,32 @@ import json
 import logging
 import os
 import sys
-import nats
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from engines.critic_engine import AdversarialCriticEngine
+from shared.nats_helper import connect_nats_with_retry
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("CRITIC_SERVICE")
 
-import re
-
 NATS_URL = os.environ.get("NATS_URL", "nats://nats:4222")
-_SAFE_NATS_URL = re.sub(r"://[^@]+@", "://***@", NATS_URL)
 
 async def main():
-    nc = await nats.connect(NATS_URL)
-    logger.info(f"Connected to NATS at {_SAFE_NATS_URL}.")
+    nc = await connect_nats_with_retry(
+        NATS_URL,
+        logger,
+        service_name="CRITIC_SERVICE",
+    )
 
     engine = AdversarialCriticEngine()
 
     async def request_handler(msg):
-        subject = msg.subject
         reply = msg.reply
         try:
             data = json.loads(msg.data.decode())
             logger.info(f"Processing critic evaluation for action: {data.get('action')}")
-            
-            # invoke engine
+
             result = await engine.evaluate_action(
                 action=data.get("action"),
                 severity=data.get("severity"),
@@ -43,7 +41,8 @@ async def main():
             logger.error(f"Error processing critic request: {e}")
             response = {"status": "error", "error": str(e)}
 
-        await nc.publish(reply, json.dumps(response).encode())
+        if reply:
+            await nc.publish(reply, json.dumps(response).encode())
 
     # Subscribe to target subject with queue group
     await nc.subscribe("ai.engine.critic", queue="critic-service-group", cb=request_handler)

@@ -78,10 +78,12 @@ class CrossEncoderReranker:
             except Exception as e:
                 logger.warning("[RERANKER] Model inference failed: %s. Falling back to heuristic reranking.", e)
 
-        # 2. Fallback path: Precision heuristic cross-scoring
+        # 2. Fallback path: Precision heuristic cross-scoring (normalized RRF/calibrated score scale)
         reranked = []
         query_tokens = set(re.findall(r'\w+', cleaned_query.lower()))
         error_codes = set(re.findall(r'\b(?:ERR[-_]?\d+|[A-Z0-9_]{3,}_ERR|OOMKilled|404|500|502|503)\b', cleaned_query, re.IGNORECASE))
+        max_cal = max((float(c.get("calibrated_score") or 0.0) for c in candidates), default=0.0)
+        max_rrf = max((float(c.get("rrf_score") or 0.0) for c in candidates), default=0.0)
 
         for c in candidates:
             title = c.get("title", "")
@@ -102,15 +104,19 @@ class CrossEncoderReranker:
                 if code.lower() in doc_text:
                     error_boost += 0.35
 
-            # Original score preservation (from RRF or similarity)
-            raw_orig = c.get("rrf_score")
-            if raw_orig is None:
+            # Normalized base score in [0..1] (avoids raw RRF ~0.016 shrinking behind Jaccard)
+            if c.get("calibrated_score") is not None and max_cal > 0:
+                original_score = float(c["calibrated_score"]) / max(max_cal, 1e-6)
+            elif c.get("rrf_score") is not None and max_rrf > 0:
+                original_score = float(c["rrf_score"]) / max(max_rrf, 1e-6)
+            else:
                 raw_orig = c.get("similarity_score")
-            if raw_orig is None:
-                raw_orig = c.get("similarity")
-            original_score = float(raw_orig) if raw_orig is not None else 0.5
+                if raw_orig is None:
+                    raw_orig = c.get("similarity")
+                original_score = float(raw_orig) if raw_orig is not None else 0.5
 
-            rerank_score = (original_score * 0.40) + (jaccard * 0.35) + min(0.35, error_boost)
+            golden_bonus = 0.08 if c.get("is_golden_sop") else 0.0
+            rerank_score = (original_score * 0.45) + (jaccard * 0.35) + min(0.35, error_boost) + golden_bonus
             c_copy = dict(c)
             c_copy["rerank_score"] = round(rerank_score, 4)
             reranked.append(c_copy)

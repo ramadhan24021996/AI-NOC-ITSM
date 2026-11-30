@@ -38,6 +38,13 @@ _POOL_MAX_AGE  = 1800   # seconds — recycle pool every 30 minutes to prevent s
 class RAGEngine:
     _pool = None
     _pool_init_time = None
+    _EXCLUDED_STATUSES = (
+        "ARCHIVED",
+        "REJECTED",
+        "REJECTED_SANDBOX",
+        "PENDING_HITL_REVIEW",
+        "DEPRECATED",
+    )
 
     def __init__(self):
         self.db_host = os.getenv("DB_HOST", "127.0.0.1")
@@ -202,6 +209,7 @@ class RAGEngine:
                     FROM knowledge_vectors
                     WHERE embedding IS NOT NULL
                       AND COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')
+                      AND COALESCE(status, 'ACTIVE') NOT IN ('REJECTED_SANDBOX', 'PENDING_HITL_REVIEW')
                     ORDER BY embedding <=> %s::vector
                     LIMIT %s
                 """, (vector_str, vector_str, limit))
@@ -387,6 +395,7 @@ class RAGEngine:
                         ) AS bm25_score
                     FROM knowledge_vectors
                     WHERE COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')
+                      AND COALESCE(status, 'ACTIVE') NOT IN ('REJECTED_SANDBOX', 'PENDING_HITL_REVIEW')
                       AND (
                             (
                                 setweight(to_tsvector(%(cfg)s, coalesce(symptoms, '')),    'A') ||
@@ -440,6 +449,7 @@ class RAGEngine:
                                0.1::float AS bm25_score
                         FROM knowledge_vectors
                         WHERE COALESCE(status, 'ACTIVE') NOT IN ('DEPRECATED', 'ARCHIVED', 'REJECTED')
+                          AND COALESCE(status, 'ACTIVE') NOT IN ('REJECTED_SANDBOX', 'PENDING_HITL_REVIEW')
                           AND (title ILIKE %(p)s OR symptoms ILIKE %(p)s)
                         ORDER BY incident_id
                         LIMIT %(lim)s
@@ -494,6 +504,8 @@ class RAGEngine:
             success_rate = float(doc.get("success_rate", freshness) or freshness)
             confidence = float(doc.get("calibrated_probability") or doc.get("similarity_score") or doc.get("confidence") or 0.85)
             status_val = str(doc.get("status", "ACTIVE") or "ACTIVE").upper()
+            if status_val in self._EXCLUDED_STATUSES:
+                continue
             tags_val = doc.get("tags") or []
             if not isinstance(tags_val, list):
                 tags_val = []
@@ -516,10 +528,11 @@ class RAGEngine:
                     os_multiplier = 1.25
 
             is_golden = (
-                status_val == "CANONICAL_GOLDEN_SOP"
+                status_val in ("GOLDEN", "CANONICAL_GOLDEN_SOP")
                 or ("GOLDEN_SOP_TIER1" in tags_val)
+                or ("VERIFIED_RULE6" in tags_val)
             )
-            status_boost = 1.20 if is_golden else (1.0 if status_val == "ACTIVE" else 0.85)
+            status_boost = 1.25 if is_golden else (1.0 if status_val == "ACTIVE" else 0.85)
             calibration_multiplier = (0.55 + (0.25 * min(1.5, success_rate)) + (0.20 * min(1.0, confidence))) * status_boost * os_multiplier
             doc["calibrated_score"] = round(doc["rrf_score"] * calibration_multiplier, 4)
             doc["success_rate"] = success_rate
@@ -531,8 +544,23 @@ class RAGEngine:
             if os_multiplier > 0.1:
                 filtered_doc_map[doc_id] = doc
 
-        fusion_list = list(filtered_doc_map.values()) if filtered_doc_map else list(doc_map.values())
-        fusion_list.sort(key=lambda x: x.get("calibrated_score", x["rrf_score"]), reverse=True)
+        raw_list = list(filtered_doc_map.values()) if filtered_doc_map else list(doc_map.values())
+        raw_list.sort(key=lambda x: x.get("calibrated_score", x["rrf_score"]), reverse=True)
+
+        seen_content = set()
+        fusion_list = []
+        for doc in raw_list:
+            sig = (
+                str(doc.get("title") or "").strip().lower(),
+                str(doc.get("symptoms") or "").strip().lower(),
+                str(doc.get("root_cause") or "").strip().lower(),
+                str(doc.get("resolution") or "").strip().lower(),
+            )
+            if any(sig) and sig in seen_content:
+                continue
+            if any(sig):
+                seen_content.add(sig)
+            fusion_list.append(doc)
         return fusion_list
 
     def query_hybrid_search(self, query_text: str, embedding_vector: list, limit=3, host_os: Optional[str] = None) -> list:

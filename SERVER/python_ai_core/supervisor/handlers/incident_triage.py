@@ -662,6 +662,7 @@ async def message_handler(msg, nc=None):
         
         # Pre-initialize variables to prevent UnboundLocalError on fast-track
         force_hitl_by_cognitive = False
+        security_requires_approval = False
         cognitive_reasons = []
         critic_score_val = 0.0
         validated_action = ActionSchema(
@@ -890,32 +891,71 @@ async def message_handler(msg, nc=None):
                 recovery_data = json.loads(rec_resp.data.decode())
                 validated_action = ActionSchema(**recovery_data)
     
+                # 5.5. HITL Cognitive Modules (Adversarial Critic, Question, Counterfactual)
+                force_hitl_by_cognitive = False
+                cognitive_reasons = []
+                security_requires_approval = False
+
+                # Compute telemetry age, corroborated evidence count, and live required_freshness_sec
+                telemetry_ts = data.get("timestamp") or incident_details.get("timestamp")
+                telemetry_age_sec = None
+                if telemetry_ts:
+                    parsed_ev_ts = parse_rfc3339_or_unix(telemetry_ts)
+                    if parsed_ev_ts > 0:
+                        telemetry_age_sec = max(0.0, time.time() - parsed_ev_ts)
+
+                corroborated_evidence_count = 0
+                if data.get("metrics") or incident_details.get("metadata"):
+                    corroborated_evidence_count += 1
+                if incident_details.get("symptoms") or incident_details.get("description"):
+                    corroborated_evidence_count += 1
+                if historical_context:
+                    corroborated_evidence_count += min(len(historical_context), 2)
+                if asset_ctx and asset_ctx.get("found"):
+                    corroborated_evidence_count += 1
+
                 # Call Security Agent (Policy Engine reading only validated JSON payload)
                 sec_payload = {
                     "action": validated_action.recommended_action,
                     "confidence": confidence_score,
-                    "severity": severity_str
+                    "severity": severity_str,
+                    "evidence_count": corroborated_evidence_count,
+                    "telemetry_age_sec": telemetry_age_sec,
                 }
                 sec_resp = await nc.request("agent.security.validate", json.dumps(sec_payload).encode(), timeout=2.0)
                 security_data = json.loads(sec_resp.data.decode())
             
                 if not security_data.get("is_safe", True):
                     raise Exception(f"Security Policy Blocked: {security_data.get('reason', 'Unknown safety violation')}")
-    
-                # 5.5. HITL Cognitive Modules (Adversarial Critic, Question, Counterfactual)
-                force_hitl_by_cognitive = False
-                cognitive_reasons = []
-    
-                # P0.3: Clock Drift Governance
-                telemetry_ts = data.get("timestamp") or incident_details.get("timestamp")
+
+                if security_data.get("requires_approval") or str(security_data.get("action_allowed", "")).upper() == "REQUIRE_APPROVAL":
+                    security_requires_approval = True
+                    force_hitl_by_cognitive = True
+                    cognitive_reasons.append(f"SECURITY_POLICY_HITL: {security_data.get('reason', 'Requires human approval')}")
+
+                # P0.3: Clock Drift & Telemetry Freshness Governance (uses live ai_execution_constraints.required_freshness_sec)
+                freshness_limit_sec = 30.0
+                if rag and rag.conn:
+                    try:
+                        with rag.conn.cursor() as f_cur:
+                            f_cur.execute("SELECT constraint_value FROM ai_execution_constraints WHERE constraint_key = 'required_freshness_sec'")
+                            f_row = f_cur.fetchone()
+                            if f_row and f_row[0]:
+                                freshness_limit_sec = max(1.0, float(f_row[0]))
+                    except Exception:
+                        try:
+                            rag.conn.rollback()
+                        except Exception:
+                            pass
+
                 if telemetry_ts:
                     event_time_sec = parse_rfc3339_or_unix(telemetry_ts)
                     if event_time_sec > 0:
                         drift_sec = abs(time.time() - event_time_sec)
-                        if drift_sec > 30.0:
+                        if drift_sec > freshness_limit_sec:
                             force_hitl_by_cognitive = True
-                            cognitive_reasons.append(f"CLOCK_DRIFT_EXCEEDED: skew is {drift_sec:.1f}s (> 30s threshold)")
-                            logger.warning(f"[CLOCK DRIFT ALERT] Agent clock drift detected on PC: {pc_name}. Skew = {drift_sec:.1f} seconds. Forcing Human-In-The-Loop gate.")
+                            cognitive_reasons.append(f"CLOCK_DRIFT_EXCEEDED: skew is {drift_sec:.1f}s (> {freshness_limit_sec:.0f}s threshold)")
+                            logger.warning(f"[CLOCK DRIFT ALERT] Agent clock drift detected on PC: {pc_name}. Skew = {drift_sec:.1f}s (limit={freshness_limit_sec:.0f}s). Forcing Human-In-The-Loop gate.")
                             if rag and rag.conn:
                                 try:
                                     with rag.conn.cursor() as cur:
@@ -1070,7 +1110,9 @@ async def message_handler(msg, nc=None):
             action_target=pc_name # Using pc_name as target device context
         )
         
-        requires_approval = safety_decision.get("requires_hitl", True)
+        requires_approval = safety_decision.get("requires_hitl", True) or security_requires_approval
+        if security_requires_approval:
+            force_hitl_by_cognitive = True
         risk_level_str = safety_decision.get("risk_level", "MEDIUM")
         policy_effect = safety_decision.get("policy_effect", "REQUIRE_APPROVAL")
         
@@ -1127,12 +1169,17 @@ async def message_handler(msg, nc=None):
             except Exception as black_err:
                 logger.error(f"[GOVERNANCE] Failed to query dynamic blacklist: {black_err}")
         
-        # 2. Extract Integrity Score Check
+        # 2. Extract Integrity Score Check (numeric comparison; handles 0..1 and 0..100 scales)
         _incident_metadata = incident_details.get("metadata") or {}
-        _requires_hitl_due_to_integrity = bool(
-            _incident_metadata.get("requires_hitl") or
-            str(_incident_metadata.get("integrity_score", "1.0")) < "0.60"
-        )
+        _raw_integrity = _incident_metadata.get("integrity_score", 1.0)
+        try:
+            _integ_val = float(_raw_integrity)
+            if _integ_val > 1.0:
+                _integ_val /= 100.0
+            _low_integrity = (_integ_val < 0.60)
+        except (TypeError, ValueError):
+            _low_integrity = True
+        _requires_hitl_due_to_integrity = bool(_incident_metadata.get("requires_hitl") or _low_integrity)
 
         recovery_mode = get_active_recovery_mode(rag.conn)
         logger.info(f"[GOVERNANCE] Active Recovery Mode: {recovery_mode}")

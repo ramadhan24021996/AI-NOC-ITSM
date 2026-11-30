@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go_incident_analysis/SERVER/go_core/security"
 )
@@ -53,10 +54,23 @@ type Config struct {
 	NetdataBearerToken    string            `json:"netdata_bearer_token"`
 }
 
-var globalConfig *Config
+var (
+	globalConfig *Config
+	configMu     sync.RWMutex
+)
 
-// GetConfig returns the initialized global configuration
+// GetConfig returns the initialized global configuration thread-safely.
 func GetConfig() (*Config, error) {
+	configMu.RLock()
+	if globalConfig != nil {
+		cfg := globalConfig
+		configMu.RUnlock()
+		return cfg, nil
+	}
+	configMu.RUnlock()
+
+	configMu.Lock()
+	defer configMu.Unlock()
 	if globalConfig != nil {
 		return globalConfig, nil
 	}

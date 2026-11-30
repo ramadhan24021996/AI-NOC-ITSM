@@ -319,12 +319,12 @@ MENU_KNOWLEDGE_REGISTRY: Dict[str, Dict[str, Any]] = {
     "evidence": {
         "panel_id": "evidence",
         "category": "Security, Policy & Governance",
-        "title": "Evidence Explorer & Digital Forensics",
-        "description": "Penjelajah bukti audit digital insiden. Menyimpan snapshot memori, log sistem, dan telemetry dump saat insiden terjadi untuk kepatuhan audit forensik IT.",
-        "submodules": ["Forensic Snapshot Viewer", "Memory Dump Analyzer", "Log Hash Integrity Checker", "Audit Evidence Exporter"],
-        "kpis": ["Stored Evidence Bundles", "Tamper-Proof Audit Hashes", "Investigated Incidents", "Storage Usage (GB)"],
+        "title": "Evidence Explorer & Audit Rule #6",
+        "description": "Audit jejak bukti insiden & kesiapan reasoning AI Engine (AI Readiness). Memvalidasi kepatuhan Rule #6 (execution_evidence dan post_remediation_evidence terikat pada incident_id & target_asset), performa collector, serta hash audit SHA-256.",
+        "submodules": ["AI Decision Readiness", "Evidence Pipeline (RAW/VALIDATED/PASS/CONFLICT/STALE/NEED MORE/REJECTED)", "Collector Performance Monitor", "Evidence Timeline & Audit Hash", "JSON Bundle Exporter"],
+        "kpis": ["Average Evidence Quality (%)", "Average Confidence (%)", "Rule #6 Conflicts", "Missing / Stale Evidence"],
         "available_actions": [
-            {"action_code": "GENERATE_EVIDENCE_BUNDLE", "description": "Buatkan paket bukti forensik digital untuk insiden", "requires_hitl": False}
+            {"action_code": "GENERATE_EVIDENCE_BUNDLE", "description": "Kompilasi detail jejak bukti & hash audit SHA-256 untuk insiden", "requires_hitl": False}
         ],
         "live_query_endpoint": "/api/evidence_explorer"
     },
@@ -332,13 +332,13 @@ MENU_KNOWLEDGE_REGISTRY: Dict[str, Dict[str, Any]] = {
         "panel_id": "kgraph",
         "category": "Security, Policy & Governance",
         "title": "Knowledge Graph & GraphRAG L1-L7",
-        "description": "Visualisasi Graf Pengetahuan AI (GraphRAG L1-L7) berbasis PGVector & PostgreSQL yang merepresentasikan entitas IT, insiden historis, dan relasi penyebaran masalah.",
-        "submodules": ["GraphRAG Layer L1-L7 Explorer", "PGVector Embedding Inspector", "Entity Contradiction Detector", "Knowledge Fabric Renderer"],
-        "kpis": ["Total Graph Entities", "Total Graph Relationships", "Vector Embeddings Count", "Conflict Detections"],
+        "description": "Visualisasi Graf Pengetahuan Dependensi Sistem Enterprise (GraphRAG L1-L7) berbasis PostgreSQL yang memetakan node infrastruktur, relasi kausal, analisis PageRank & Betweenness Centrality, Root Cause Path Traversal, serta Blast Radius.",
+        "submodules": ["Graph Explorer & Live Topology", "Top Centrality & Multi-Factor Graph Ranking", "Root Cause Path Traversal", "Blast Radius & Upstream Dependency Inspector"],
+        "kpis": ["Total Graph Nodes", "Total Graph Edges", "Criticality Count", "Topology Coverage (%)"],
         "available_actions": [
-            {"action_code": "REINDEX_KNOWLEDGE_GRAPH", "description": "Re-index vector embeddings pada Knowledge Graph", "requires_hitl": True}
+            {"action_code": "REINDEX_KNOWLEDGE_GRAPH", "description": "Jalankan sinkronisasi & discovery topologi Knowledge Graph", "requires_hitl": False}
         ],
-        "live_query_endpoint": "/api/cognitive_memory/graph"
+        "live_query_endpoint": "/api/knowledge_graph"
     },
     "knowledge_center": {
         "panel_id": "knowledge_center",

@@ -66,6 +66,13 @@ class ActiveCognitiveEngine:
         self.backpressure = get_backpressure_controller(nc=nc_conn, max_rps=500)
         logger.info("[ACTIVE_COGNITION] Backpressure controller attached.")
 
+    def _borrow_db(self):
+        if self.db is not None and getattr(self.db, "closed", 0) == 0:
+            return self.db, False
+        self.db = None
+        conn = get_db_connection()
+        return conn, (conn is not None)
+
     async def start_active_observation(self):
         """
         ACTIVE OBSERVATION LOOP (Passive Mode)
@@ -150,7 +157,7 @@ class ActiveCognitiveEngine:
 
     async def _investigate_trends(self):
         logger.info("[CURIOSITY] Investigating unusual metric combinations from DB...")
-        conn = self.db or get_db_connection()
+        conn, should_close = self._borrow_db()
         if not conn:
             return
             
@@ -176,12 +183,16 @@ class ActiveCognitiveEngine:
                     })
         except Exception as e:
             logger.error(f"Trend investigation failed: {e}")
-            if self.db is None:
-                conn.close()
+        finally:
+            if should_close and conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    logging.getLogger(__name__).debug("Suppressed close exception", exc_info=True)
 
     async def _investigate_restarts(self):
         logger.info("[CURIOSITY] Searching for silent restart patterns from DB...")
-        conn = self.db or get_db_connection()
+        conn, should_close = self._borrow_db()
         if not conn:
             return
             
@@ -208,8 +219,12 @@ class ActiveCognitiveEngine:
                     })
         except Exception as e:
             logger.error(f"Restart investigation failed: {e}")
-            if self.db is None:
-                conn.close()
+        finally:
+            if should_close and conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    logging.getLogger(__name__).debug("Suppressed close exception", exc_info=True)
 
     async def _calculate_enterprise_health(self):
         """

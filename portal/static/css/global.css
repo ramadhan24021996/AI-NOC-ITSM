@@ -1613,6 +1613,50 @@
       transform: none !important
     }
 
+    .rbac-tab-btn.active,
+    .rbac-tab-btn.active:hover {
+      background: rgba(59, 130, 246, .18);
+      color: var(--blue2);
+      border-color: rgba(59, 130, 246, .45);
+      font-weight: 600
+    }
+
+    .rbac-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px
+    }
+
+    .rbac-profile-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px
+    }
+
+    .rbac-profile-col-right {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      border-left: 1px solid var(--bd);
+      padding-left: 16px
+    }
+
+    @media (max-width: 820px) {
+      .rbac-profile-grid {
+        grid-template-columns: 1fr
+      }
+
+      .rbac-profile-col-right {
+        border-left: none;
+        padding-left: 0;
+        border-top: 1px solid var(--bd);
+        padding-top: 14px
+      }
+    }
+
     /* ======================================================
    LIVE LOG
 ====================================================== */

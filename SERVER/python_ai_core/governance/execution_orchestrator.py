@@ -7,6 +7,7 @@ import hmac
 import hashlib
 from datetime import datetime, timezone
 from enum import Enum
+from typing import Any
 
 from state_machine import IncidentState
 from ai_supervisor import apply_incident_transition, log_event_sourced
@@ -131,6 +132,10 @@ def evaluate_downstream_blast_radius(
                 )
     except Exception as err:
         logger.warning(f"[BLAST RADIUS EVALUATOR] Error evaluating downstream impact for {target_host}: {err}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
 
     return result
 
@@ -148,6 +153,22 @@ class GovernanceExecutionOrchestrator:
     def __init__(self, nc, conn):
         self.nc = nc
         self.conn = conn
+
+    @staticmethod
+    def _get_signing_secret() -> bytes:
+        key = os.getenv("OSI_SECURITY_KEY", "").strip()
+        if not key:
+            raise RuntimeError("OSI_SECURITY_KEY environment variable is required to sign execution tokens")
+        return key.encode("utf-8")
+
+    @staticmethod
+    def _resolve_advisory_lock_key(incident_id: Any) -> int:
+        if isinstance(incident_id, int) and not isinstance(incident_id, bool):
+            return incident_id
+        if isinstance(incident_id, str) and incident_id.isdigit():
+            return int(incident_id)
+        digest = hashlib.sha256(str(incident_id).encode("utf-8")).digest()
+        return int.from_bytes(digest[:8], byteorder="big", signed=True)
 
     @with_circuit_breaker(agent_circuit_breaker)
     @retry_with_backoff(max_retries=1, initial_delay=2.0)
@@ -229,6 +250,10 @@ class GovernanceExecutionOrchestrator:
                         requires_approval = True
             except Exception as _tb_err:
                 logger.debug(f"[CASCADE THROTTLE] Check skipped: {_tb_err}")
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
 
         # 1c. Downstream Blast Radius Predictive Guard (Pillar 2)
         if self.conn and pc_name:
@@ -306,8 +331,8 @@ class GovernanceExecutionOrchestrator:
         # Distributed Lock (PostgreSQL Advisory Transaction Lock)
         # Using xact_lock ensures it automatically releases at the end of the transaction,
         # preventing lock leaks in connection pools if crash occurs.
-        lock_id = incident_id
         if self.conn and incident_id:
+            lock_id = self._resolve_advisory_lock_key(incident_id)
             try:
                 with self.conn.cursor() as cur:
                     # Transaction-level lock
@@ -318,6 +343,10 @@ class GovernanceExecutionOrchestrator:
                         return "ABORTED_LOCK_FAILED"
             except Exception as e:
                 logger.error(f"[ORCHESTRATOR] Lock error: {e}")
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
 
         try:
             # Revalidate state and version (Optimistic Concurrency)
@@ -375,8 +404,8 @@ class GovernanceExecutionOrchestrator:
                 "ttl_sec": 60
             }
             
-            # Generate HMAC for Token Integrity (GAP B)
-            secret_key = os.getenv("OSI_SECURITY_KEY", "ENTERPRISE_AIOPS_SECRET_KEY_V1").encode("utf-8")
+            # Generate HMAC for Token Integrity (GAP B — fail closed without hardcoded fallback)
+            secret_key = self._get_signing_secret()
             payload_bytes = json.dumps(token_payload, sort_keys=True).encode('utf-8')
             signature = hmac.new(secret_key, payload_bytes, hashlib.sha256).hexdigest()
             token_payload["signature"] = signature
@@ -514,7 +543,7 @@ class GovernanceExecutionOrchestrator:
                     "ttl_sec": 120
                 }
 
-                secret_key = os.getenv("OSI_SECURITY_KEY", "ENTERPRISE_AIOPS_SECRET_KEY_V1").encode("utf-8")
+                secret_key = self._get_signing_secret()
                 payload_bytes = json.dumps(token_payload, sort_keys=True).encode('utf-8')
                 signature = hmac.new(secret_key, payload_bytes, hashlib.sha256).hexdigest()
                 token_payload["signature"] = signature

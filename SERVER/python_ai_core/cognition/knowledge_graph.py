@@ -754,18 +754,23 @@ class DynamicKnowledgeGraph:
                         "timestamp": r["timestamp"].isoformat() if hasattr(r["timestamp"], "isoformat") else str(r["timestamp"])
                     })
 
-                # 2. Check Incidents
+                # 2. Check Incidents (using authentic columns from incidents table)
                 cur.execute("""
-                    SELECT incident_id, title, flag, status, timestamp
+                    SELECT incident_id,
+                           COALESCE(flag, 'ANOMALY') AS flag,
+                           COALESCE(evidence, '') AS evidence,
+                           COALESCE(raw_data->>'status', 'OPEN') AS status,
+                           timestamp
                     FROM incidents
-                    WHERE device_name = %s OR agent = %s
+                    WHERE device_name = %s
                     ORDER BY timestamp DESC LIMIT 2
-                """, (node_id, node_id))
+                """, (node_id,))
                 i_rows = cur.fetchall()
                 for r in i_rows:
+                    ev_summary = r.get("evidence") or r.get("flag") or "Anomaly detected"
                     evidence_records.append({
                         "source_type": "INCIDENT",
-                        "evidence_text": f"Active alert [{r['flag']}] - {r['title']} (status: {r['status']})",
+                        "evidence_text": f"Active alert [{r['flag']}] - {ev_summary} (status: {r['status']})",
                         "confidence": 0.95,
                         "timestamp": r["timestamp"].isoformat() if hasattr(r["timestamp"], "isoformat") else str(r["timestamp"])
                     })
