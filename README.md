@@ -2,10 +2,10 @@
 
 > **Sovereign AIOps Platform, Controlled Self-Healing Infrastructure, Cross-Layer OSI (L1–L7) Observability, and JARVIS Full-Duplex Voice Copilot.**
 
-[![Governance Model](https://img.shields.io/badge/Governance%20Model-OCAI%20Sovereign%20Control-orange?style=for-the-badge)](docs/02_ARCHITECTURE/)
+[![Governance Model](https://img.shields.io/badge/Governance%20Model-OCAI%20Sovereign%20Control-orange?style=for-the-badge)](08_dokumentasi_dan_sop/panduan_dan_diagram/02_ARCHITECTURE/)
 [![Verification Axiom](https://img.shields.io/badge/Verification-Rule%20%236%20Dual--Evidence%20Axiom-success?style=for-the-badge)](.agents/AGENTS.md)
-[![Test Suite](https://img.shields.io/badge/Verified%20Tests-31%20Unit%20%2B%2040%20Chaos%20Injection-brightgreen?style=for-the-badge)](SERVER/python_ai_core/tests/)
-[![Core Stack](https://img.shields.io/badge/Stack-Go%20%7C%20Python%20%7C%20NATS%20%7C%20Kafka%20%7C%20pgvector-informational?style=for-the-badge)](docker-compose.yml)
+[![Test Suite](https://img.shields.io/badge/Test%20Suite-Unit%20%7C%20Integration%20%7C%20E2E-brightgreen?style=for-the-badge)](07_pengujian_kualitas_tests/)
+[![Core Stack](https://img.shields.io/badge/Stack-Go%20%7C%20Python%20%7C%20NATS%20%7C%20Kafka%20%7C%20pgvector-informational?style=for-the-badge)](05_infrastruktur_dan_database/pengaturan_kontainer_docker/docker-compose.yml)
 
 ---
 
@@ -84,11 +84,11 @@ flowchart TD
 
 | No | Pilar Arsitektur | Modul Implementasi | Deskripsi & Dampak Operasional |
 | :---: | :--- | :--- | :--- |
-| **1** | **Multi-Variate & Seasonal Diurnal Anomaly Detection** | [`temporal_reasoning_engine.py`](SERVER/python_ai_core/cognition/temporal_reasoning_engine.py) | Mengkalibrasi ambang batas secara dinamis untuk jam kerja vs luar jam kerja (toleransi deviasi hingga ≤ 15% saat beban puncak), serta mendeteksi anomali komposit: *Silent Deadlock, Memory Thrashing (RAM > 90%), Network Blackhole (Packet Loss > 5%), dan Resource Starvation*. |
-| **2** | **Downstream Blast Radius Predictive Simulator** | [`execution_orchestrator.py`](SERVER/python_ai_core/governance/execution_orchestrator.py) | Memindai graf `device_dependencies`. Jika tindakan perbaikan berisiko mengganggu host hilir atau node infrastruktur kritis, otomatis di-*downgrade* ke *Human-in-the-Loop (HITL)*. |
-| **3** | **Synthetic Functional Canary Probing** | [`action_verifier.py`](SERVER/python_ai_core/verification/action_verifier.py) | Memvalidasi kebenaran fisik melampaui status proses OS (menginspeksi antrean perangkat keras dan respon data plane nyata sebelum menyatakan insiden selesai). |
-| **4** | **Semantic Environment Tagging on Golden SOPs** | [`incident_learning.py`](SERVER/python_ai_core/supervisor/handlers/incident_learning.py) & [`rag_engine.py`](SERVER/python_ai_core/engines/rag_engine.py) | Menandai metadata OS (`target_os:windows`, `target_os:linux`) pada vektor pengetahuan. Algoritma RRF memberikan *boost* untuk OS yang cocok dan memblokir SOP yang bertentangan. |
-| **5** | **Disconnected Edge Autonomy & Local Replay** | [`edge_anomaly_watcher.go`](CLIENT_DISTRIBUSI_GO/agent/edge_anomaly_watcher.go) & [`remediation_subscriber.go`](CLIENT_DISTRIBUSI_GO/agent/remediation_subscriber.go) | Jika WAN terputus, agen distribusi mengeksekusi *safe playbooks* mandiri, mencatat bukti ke SQLite lokal, dan me-*replay* sinkronisasi ke server saat koneksi pulih. |
+| **1** | **Multi-Variate & Seasonal Diurnal Anomaly Detection** | [`temporal_reasoning_engine.py`](04_otak_ai_python/3_fitur_ai_organisms/analisis_akar_masalah_rca/cognition/temporal_reasoning_engine.py) | Mengkalibrasi ambang batas secara dinamis untuk jam kerja vs luar jam kerja (toleransi deviasi hingga ≤ 15% saat beban puncak), serta mendeteksi anomali komposit: *Silent Deadlock, Memory Thrashing (RAM > 90%), Network Blackhole (Packet Loss > 5%), dan Resource Starvation*. |
+| **2** | **Downstream Blast Radius Predictive Simulator** | [`execution_orchestrator.py`](04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/governance/execution_orchestrator.py) | Memindai graf `device_dependencies`. Jika tindakan perbaikan berisiko mengganggu host hilir atau node infrastruktur kritis, otomatis di-*downgrade* ke *Human-in-the-Loop (HITL)*. |
+| **3** | **Synthetic Functional Canary Probing** | [`action_verifier.py`](04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/verification/action_verifier.py) | Memvalidasi kebenaran fisik melampaui status proses OS (menginspeksi antrean perangkat keras dan respon data plane nyata sebelum menyatakan insiden selesai). |
+| **4** | **Semantic Environment Tagging on Golden SOPs** | [`incident_learning.py`](04_otak_ai_python/4_jalur_layanan_templates/supervisor/handlers/incident_learning.py) & [`rag_engine.py`](04_otak_ai_python/3_fitur_ai_organisms/pengawas_aturan_dan_hakim_ai/engines/rag_engine.py) | Menandai metadata OS (`target_os:windows`, `target_os:linux`) pada vektor pengetahuan. Algoritma RRF memberikan *boost* untuk OS yang cocok dan memblokir SOP yang bertentangan. |
+| **5** | **Disconnected Edge Autonomy & Local Replay** | [`edge_anomaly_watcher.go`](02_program_siap_jalan_apps/agen_windows_endpoint/edge_anomaly_watcher.go) & [`remediation_subscriber.go`](02_program_siap_jalan_apps/agen_windows_endpoint/remediation_subscriber.go) | Jika WAN terputus, agen distribusi mengeksekusi *safe playbooks* mandiri, mencatat bukti ke SQLite lokal, dan me-*replay* sinkronisasi ke server saat koneksi pulih. |
 
 ---
 
@@ -106,7 +106,7 @@ JARVIS beroperasi dengan kapabilitas komunikasi dua arah (*Full-Duplex*):
 
 ## 🌐 Cakupan Observabilitas Cross-Layer OSI (L1–L7) & 18 Playbook Terdaftar
 
-AI NOC memetakan kesehatan infrastruktur secara vertikal dari Layer 1 hingga Layer 7 melalui **18 Playbook Produksi** yang tersimpan di [`seed_production_playbooks.sql`](SERVER/database/seed_production_playbooks.sql) serta 22 SOP terstruktur pada Matrix Pengetahuan [`osi_layer_matrix.py`](SERVER/python_ai_core/knowledge/osi_layer_matrix.py), dilengkapi pengaman *Human-in-the-Loop (HITL)* dan *Auto-Rollback* untuk aksi berisiko tinggi:
+AI NOC memetakan kesehatan infrastruktur secara vertikal dari Layer 1 hingga Layer 7 melalui **18 Playbook Produksi** yang tersimpan di [`seed_production_playbooks.sql`](05_infrastruktur_dan_database/riwayat_migrasi_database/seed_production_playbooks.sql) serta 22 SOP terstruktur pada Matrix Pengetahuan [`osi_layer_matrix.py`](04_otak_ai_python/3_fitur_ai_organisms/pencarian_pengetahuan_rag/knowledge/osi_layer_matrix.py), dilengkapi pengaman *Human-in-the-Loop (HITL)* dan *Auto-Rollback* untuk aksi berisiko tinggi:
 
 | Lapisan OSI | Domain yang Dipantau | Playbook Terdaftar di Database (`ai_playbooks`) | Mode Pengaman & Verifikasi |
 | :--- | :--- | :--- | :--- |
@@ -144,7 +144,7 @@ AI NOC memetakan kesehatan infrastruktur secara vertikal dari Layer 1 hingga Lay
 - **Layanan Opsional Eksternal:** Integrasi workflow webhook `n8n` (`N8N_URL`) dan `Netdata` bersifat opsional dan dapat dihubungkan melalui variabel lingkungan di `.env`.
 
 ### Langkah Kompilasi & Menjalankan Layanan
-> **Catatan Keamanan:** Jangan pernah menyimpan kredensial produksi, API key, atau sertifikat privat di dalam repositori publik. Jalankan `make setup` untuk menginisialisasi `.env`, `portal/ai_config.json`, dan `docker/nginx/.htpasswd` dari template contoh (semuanya diabaikan oleh Git). Isi seluruh variabel wajib (`DB_PASSWORD`, `REDIS_PASSWORD`, `NATS_TOKEN`, `OSI_SECURITY_KEY`, `PGADMIN_PASSWORD`, `KAFKA_UI_PASSWORD`) sebelum menyalakan kontainer.
+> **Catatan Keamanan:** Jangan pernah menyimpan kredensial produksi, API key, atau sertifikat privat di dalam repositori publik. Jalankan `make setup` untuk menginisialisasi `.env`, `05_infrastruktur_dan_database/config_ai_dan_portal/ai_config.json`, dan `05_infrastruktur_dan_database/pengaman_gerbang_nginx/.htpasswd` dari template contoh (semuanya diabaikan oleh Git). Isi seluruh variabel wajib (`DB_PASSWORD`, `REDIS_PASSWORD`, `NATS_TOKEN`, `OSI_SECURITY_KEY`, `PGADMIN_PASSWORD`, `KAFKA_UI_PASSWORD`) sebelum menyalakan kontainer.
 
 ```bash
 # 1. Inisialisasi file environment dan konfigurasi dari template contoh
@@ -158,32 +158,32 @@ make build
 # 4. (Opsional) Kompilasi binary agen endpoint untuk Windows & Linux
 make build-agents
 
-# 5. Jalankan seluruh stack layanan Docker
-docker compose up -d
+# 5. Jalankan seluruh stack layanan Docker (otomatis memakai docker-compose.yml & .env)
+make up
 ```
 
 ### Akses Layanan Default
-- **NOC Gateway (Nginx HTTP):** `http://localhost:8099` (dikonfigurasi melalui `PROXY_HTTP_PORT`, default `8099`)
-- **NOC Gateway (Nginx HTTPS):** `https://localhost:8443` (dikonfigurasi melalui `PROXY_HTTPS_PORT`, default `8443`)
+- **NOC Gateway (Nginx HTTP):** `http://localhost:80` (atau port sesuai `PROXY_HTTP_PORT` di `.env`)
+- **NOC Gateway (Nginx HTTPS):** `https://localhost:9443` (atau port sesuai `PROXY_HTTPS_PORT` di `.env`)
 - **Portal Dashboard Langsung:** `http://127.0.0.1:8090`
 - **Portainer CE:** `http://127.0.0.1:9000` (diikat ke `127.0.0.1` secara default melalui `PORTAINER_BIND_IP` dengan socket Docker `:ro`)
 
 ---
 
-## 📁 Struktur Direktori Utama
+## 📁 Struktur Direktori Utama (Atomic Design)
 
 ```text
 AI-NOC-ITSM/
-├── CLIENT_DISTRIBUSI_GO/      # Kode sumber Agen Distribusi (Windows & Linux)
-├── SERVER/                    # Backend Core & Mesin AI
-│   ├── jarvis/                # Sub-sistem JARVIS Voice, Persona & Intent Router
-│   ├── python_ai_core/        # AI Supervisor, Temporal Engine, RAG 2.0, Verifier
-│   └── go_core/               # Ingestion Server berkecepatan tinggi
-├── portal/                    # Go Portal Dashboard Server & Secure Relay
-├── docker/                    # Konfigurasi kontainer infrastruktur (Nginx, NATS, Postgres)
-├── Makefile                   # Orkestrasi build binary server, agen, dan pengujian
-├── docker-compose.yml         # Orkestrasi multi-kontainer Docker
-└── LICENSE                    # Lisensi perangkat lunak enterprise
+├── 01_tampilan_web/               # Frontend Atomic Design (tokens, atoms, molecules, organisms, templates, modules, services, aset, rakit_tampilan.sh)
+├── 02_program_siap_jalan_apps/    # Entrypoint aplikasi Go & klien (server portal, ingestion, secure relay, agen Windows/Linux, launcher, bot Telegram, ekstensi browser)
+├── 03_logika_server_go/           # Domain logic Go terstruktur Atomic (atoms keamanan, molecules koneksi, organisms fitur, templates API/middleware)
+├── 04_otak_ai_python/             # Mesin AI Python (Supervisor, Consensus, Temporal Engine, RAG 2.0, Verifier, JARVIS Voice, auto_generated_sops)
+├── 05_infrastruktur_dan_database/ # Docker Compose, Nginx, NATS/Redis/Kafka config, n8n workflows, ai_config, & migrasi SQL
+├── 06_alat_bantu_operasional/     # Skrip deploy/ORR gate, backup/restore, dan distribusi agen
+├── 07_pengujian_kualitas_tests/   # Suite pengujian terpusat (tes_unit_fungsi, tes_integrasi_antar_bagian, tes_alur_lengkap_e2e, data_contoh_pengujian)
+├── 08_dokumentasi_dan_sop/        # SOP Vault resmi, laporan audit keamanan, serta panduan & diagram arsitektur
+├── Makefile                       # Orkestrasi setup, build binary server/agen, up/down Docker, dan pengujian
+└── LICENSE                        # Lisensi perangkat lunak enterprise
 ```
 
 ---
